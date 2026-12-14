@@ -15,7 +15,9 @@ chip = 0x8001
 board = 0x08
 
 [boot]
-methods = ["checkm8-pongo"] # palera1n's device list (palera.in); not run with Orchard yet. m1n1 reads the A9X's internal storage for `orchard launch` (OrchardLinux/m1n1#33, tested on the J128).
+methods = ["checkm8-pongo"] # palera1n's device list (palera.in); the checkra1n entry ran here 2026-12-14
+entries = ["checkra1n"] # checkra1n 0.1337.3 on USB-C: found download mode, booted PongoOS, Orchard started m1n1 and Linux in RAM (FTRST, 2026-12-14)
+# m1n1 reads the A9X's internal storage for `orchard launch` (OrchardLinux/m1n1#33, tested on the J128).
 
 [kernel]
 platform = "apple-16k"
@@ -26,38 +28,39 @@ recipe = "firmware.json" # Pins this board's public IPSW; makes the Wi-Fi, Bluet
 
 [support]
 status = "supported"
+tested_by = ["FTRST"] # RAM hardware-check over checkra1n, 2026-12-14: Wi-Fi scan, Bluetooth controller, battery, charging, display, backlight, motion, NVMe read, USB serial/network
 
-# States: working, untested, missing, none (features.toml). Nothing here has run on
-# this board with Orchard: "untested" means a driver binds in its device tree
-# (tools/catalog/drivers.json), plus the display's boot console.
+# States: working, untested, missing, none (features.toml). A driver binding is not a
+# working feature. "untested" means a driver exists that could do it and nobody has
+# tried it here.
 # Power off: the Aria (D2257) PMIC cuts the power as iPadOS does, from the shared s8001-pro.dtsi (linux#397); on external power the iPad restarts into iBoot's charging mode; tested on a J128 (danlovaj, 2026-12-12), not on this model yet.
 [features]
-display = "untested"
+display = "working" # RAM hardware-check 2026-12-14: card1-eDP-1 and fb0; the boot console drew at 192x128
 screen_off = "missing"
-backlight = "untested"
-gpu_desktop = "missing" # the A9X GPU driver (linux#413) boots Apple's firmware (gfx-s8001.bin, orchard#816) with powervr.exp_hw_support=1: META firmware alive, BVNC 9.13.12.1, no faults across runtime PM and s2idle, and Omarchy A's gpu-probe passes through Zink on Vulkan 1.2 (mesa#151) (danlovaj, J128, 2026-12-12); like the A8X, the driver stays behind that option while Mesa's A9X support comes up, so by default the desktop draws in software
-touch = "untested"
-buttons = "untested"
-accelerometer = "untested"
-gyroscope = "untested"
-light_sensor = "untested"
+backlight = "working" # RAM hardware-check 2026-12-14: 20a110000.i2c:pmic@3c:backlight@b00 set 511/2047 and restored 1539
+gpu_desktop = "missing" # the A9X GPU driver (linux#413) boots Apple's firmware (gfx-s8001.bin, orchard#816) with powervr.exp_hw_support=1: META firmware alive, BVNC 9.13.12.1, no faults across runtime PM and s2idle, and Omarchy A's gpu-probe passes through Zink on Vulkan 1.2 (mesa#151) (danlovaj, J128, 2026-12-12); like the A8X, the driver stays behind that option while Mesa's A9X support comes up, so by default the desktop draws in software; on J127 the option bound powervr and made renderD128, runtime-suspend passed (FTRST, 2026-12-14), but the full gpu-probe/dEQP check is still to be done
+touch = "untested" # driver binds (K1 apple_z2); hardware-check touch was not run on this board yet
+buttons = "untested" # driver binds (gpio-keys); hardware-check keys was not run on this board yet
+accelerometer = "working" # RAM hardware-check 2026-12-14: apple-aop-accel read -1.33 -2.84 -9.27 m/s^2, about 1 g at rest
+gyroscope = "working" # RAM hardware-check 2026-12-14: apple-aop-gyro read -0.02 -0.01 0.01 rad/s at rest
+light_sensor = "untested" # driver binds; not tested on this board
 touch_id = "missing"
-storage_read = "untested" # the same S8001 board and NVMe host as the J128, whose internal storage reads work
-storage_write = "untested" # the S8001 storage host now uses the A9 (S8000/S8003) host data, whose writes work: the same S3E NVMe controller and FlatDMA path; it was read-only only as a bring-up guard (linux#84) until A9X writes were tested
-wifi = "missing"
-bluetooth_input = "missing"
-bluetooth_audio = "missing"
+storage_read = "working" # RAM hardware-check 2026-12-14: NVMe nvme0n1 32,000,000,000 bytes, every namespace and partition read-only, 1 GiB read in 2 s with no timeouts or I/O errors
+storage_write = "untested" # the same S8001 storage host as the J128, whose writes work; not tested on this board yet
+wifi = "working" # RAM hardware-check 2026-12-14: BCM4355/8 firmware loaded, scan found 13 networks; association and DHCP were SKIP (no wpa_supplicant.conf in the image) and are still to be tested
+bluetooth_input = "untested" # RAM hardware-check 2026-12-14: hci0 registered (hci_uart_bcm, BCM4355B3, BCM.apple,j127-MUR.hcd patch, no HCI timeout); a Bluetooth keyboard/mouse was not paired
+bluetooth_audio = "untested" # hci0 is up; A2DP/LE audio was not tested on this board
 cellular = "none" # Wi-Fi model (iPad6,3); the Cellular model (J128) is a separate board
-battery = "missing"
-charging = "untested" # D2355 Tristar charger, the same as on the J128 (linux#136); the pack window ends at the battery's own 4.35 V maximum from the ADT instead of a fixed 4.2 V, so charging no longer cycles near full (linux#336, m1n1#41; not device-tested)
+battery = "working" # RAM hardware-check 2026-12-14: 10 readings of status, capacity, voltage_now, current_now and temp without errors (charging, 62%, ~4.00 V, 0.75-0.92 A)
+charging = "working" # RAM hardware-check 2026-12-14: battery reported Charging and lightning online=1, input_current_limit=1.5 A; the full source matrix was not run
 charging_control = "missing"
-suspend = "untested" # RTC alarm wake from the shared s8001-pro.dtsi (linux#329), tested on a J128
-resume = "untested"
-usb_serial = "untested"
-usb_network = "untested"
+suspend = "untested" # RTC alarm wake from the shared s8001-pro.dtsi (linux#329), tested on a J128; not tested on this board yet
+resume = "untested" # not tested on this board yet
+usb_serial = "working" # RAM hardware-check 2026-12-14: /dev/cu.usbmodem4103 serial console, `orchard exec`, `orchard pull`
+usb_network = "working" # RAM hardware-check 2026-12-14: 172.16.42.1 over USB, `orchard exec` and `orchard pull` (SSH)
 usb_host = "missing"
-audio_output = "untested" # four speakers (MAX98721 on MCA2) and headphones (CS42L83 on MCA0), as on the J128 (linux#134), with the same UCM profiles
-audio_input = "missing"
+audio_output = "untested" # RAM hardware-check 2026-12-14: iPad Pro Headphones (CS42L83) and S8001 Speakers cards exist with playback PCMs; no sound was played
+audio_input = "missing" # no capture PCM or capture route; microphone is the next bring-up item
 vibration = "none"
 camera = "missing" # the camera ISP and its firmware are in (linux#403, orchard#811), but the J127 cameras stay off in its device tree until its sensor-type (apple,platform-id) is read from its own ADT
-video_decode_hevc = "untested" # apple-vxd with the VXD firmware, as on the J128 (linux#134)
+video_decode_hevc = "untested" # apple-vxd with the VXD firmware, as on the J128 (linux#134); not tested on this board yet
