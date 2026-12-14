@@ -8,10 +8,10 @@ Legend: DONE · CODE (change committed, not verified) · BUILD (payload being bu
 | ID | Item | Owner | Status | Evidence / next | Blocker |
 |---|---|---|---|---|---|
 | J127-01 | Board data from RAM hardware-check | FTRST | DONE | orchard e758cc51; docs/compatibility regenerated; j127 row Wi-Fi ✅, Charges ✅, Rotation ✅, Battery/Display/Motion/Storage ✅; Bluetooth/Sound/Sleep 🤔; GPU/Mic ❌ | – |
-| J127-02 | Headset-mic capture (CS42L83 HS) | FTRST | CODE + BUILD | linux ca3731181: Jack HS → Headset Mic on iPad Pro Headphones card; orchard cb17bc6a: hardware-check Audio section; build running | payload not built; capture PCM not yet seen |
+| J127-02 | Headset-mic capture (CS42L83 HS) | FTRST | CODE + BUILT | linux ca3731181: Jack HS → Headset Mic on iPad Pro Headphones card; orchard cb17bc6a: hardware-check Audio section; new payload built with the changed DTB | capture PCM not yet seen on hardware |
 | J127-03 | Built-in hardware microphone | FTRST | OPEN | CS42L83 ADC input is HS (headset); built-in mics may be another codec/PDM route. Research the iPad 9.7 mic wiring and add a route. Bluetooth headset mic is a fallback | no built-in capture route yet |
-| J127-04 | GPU bind at boot | FTRST | CODE + BUILD | orchard init: `modprobe powervr exp_hw_support=1`; omarchy-a ee0cdef: modprobe.d/powervr.conf; hardware-check gpu check exists | build; GPU desktop/Zink not tested |
-| J127-05 | New RAM hardware-check payload | FTRST | BUILD | `orchard build . --device j127 --kernel /Users/256ms/linux` (pid 70831); kernel compile in `.orchard-out/apple-16k/output`; old payload still in out/ | full kernel build; iPad currently old Linux RAM, needs fresh DFU |
+| J127-04 | GPU bind at boot | FTRST | CODE + BUILT | orchard init: `modprobe powervr exp_hw_support=1`; omarchy-a ee0cdef: modprobe.d/powervr.conf; new payload built with the changed init | GPU desktop/Zink not tested |
+| J127-05 | New RAM hardware-check payload | FTRST | BUILT (DTB route) | `orchard build . --device j127 --kernel-dir <staged published kernel + new s8001-j127.dtb>`; out/apple-16k rebuilt; `linux.bin` assembled. Old full-kernel build was stopped. | fresh DFU to boot it |
 | J127-06 | Omarchy A install and desktop | FTRST | PENDING | orchard install from omarchy-a; split choice; orchard launch; touch/display/GPU | after J127-05 |
 | J127-07 | Bluetooth headphones test | FTRST | PENDING | Omarchy BlueZ/PipeWire: A2DP output and HFP mic; no Lightning headphones available | after J127-06 |
 | J127-08 | Publish local forks | FTRST | PENDING | push `j127-bringup` in FTRST/orchard, FTRST/omarchy-a, FTRST/linux; PRs later | after verification |
