@@ -15,6 +15,7 @@ Legend: DONE · CODE (change committed, not verified) · BUILD (payload being bu
 | J127-06 | Omarchy A install and desktop | FTRST | PENDING | orchard install from omarchy-a; split choice; orchard launch; touch/display/GPU | after J127-05 |
 | J127-07 | Bluetooth headphones test | FTRST | PENDING | Omarchy BlueZ/PipeWire: A2DP output and HFP mic; no Lightning headphones available | after J127-06 |
 | J127-08 | Publish local forks | FTRST | PENDING | push `j127-bringup` in FTRST/orchard, FTRST/omarchy-a, FTRST/linux; PRs later | after verification |
+| J127-09 | Touchscreen and buttons in RAM | FTRST | DONE | live evdev reads with the reader open before the action: event2 `ABS_MT_TRACKING_ID` (type 3, code 0x39), event0 `EV_KEY` code 0x73 = KEY_VOLUMEUP; IRQ counters Home 2, Power 11, Volume Down 5; drivers apple_z2 and gpio-keys | `hardware-check touch/keys` FAILed only because no reader was open during their 20 s windows |
 
 ## Debug commands
 
