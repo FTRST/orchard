@@ -19,6 +19,8 @@ exec </dev/console >/dev/console 2>&1
 # SmartIO DMA controller and the touchscreen behind it, get their driver from
 # the uevent helper. Then load drivers for the devices already present.
 echo /bin/modprobe > /proc/sys/kernel/modprobe
+# Bind the A9X GPU with the experimental option Mesa's A9X support still needs.
+modprobe powervr exp_hw_support=1 2>/dev/null || true
 if [ -e /proc/sys/kernel/hotplug ]; then
     echo /usr/libexec/module-hotplug > /proc/sys/kernel/hotplug
 fi

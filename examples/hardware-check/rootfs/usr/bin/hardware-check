@@ -226,6 +226,24 @@ check_battery() {
     done
 }
 
+check_audio() {
+    section "Audio"
+    cards=$(cat /proc/asound/cards 2>/dev/null | tr '\n' ' ')
+    [ -n "$cards" ] && say "  cards: $cards" || result SKIP "no ALSA cards"
+    playback=
+    capture=
+    for pcm in /dev/snd/pcmC*D*p; do
+        [ -e "$pcm" ] && playback="$playback${pcm##*/} "
+    done
+    for pcm in /dev/snd/pcmC*D*c; do
+        [ -e "$pcm" ] && capture="$capture${pcm##*/} "
+    done
+    if [ -n "$playback" ]; then result PASS "playback PCM: $playback"
+    else result SKIP "no playback PCM"; fi
+    if [ -n "$capture" ]; then result PASS "capture PCM: $capture"
+    else result FAIL "no capture PCM (playback-only)"; fi
+}
+
 check_display() {
     section "Display and backlight"
     if ls /sys/class/drm/card*-* >/dev/null 2>&1 || [ -e /dev/fb0 ]; then
@@ -452,7 +470,7 @@ case "${1:-all}" in
     all)
         : > "$REPORT"
         dmesg > /run/dmesg-boot.txt
-        check_system; check_storage; check_pcie; check_wifi; check_bluetooth; check_motion; check_battery; check_display; check_gpu; check_log
+        check_system; check_storage; check_pcie; check_wifi; check_bluetooth; check_motion; check_battery; check_audio; check_display; check_gpu; check_log
         say ""
         say "Report: $REPORT, kernel log: /run/dmesg.txt (also at http://172.16.42.1:8080/)"
         ;;
@@ -464,5 +482,6 @@ case "${1:-all}" in
     motion) watch_motion ;;
     bluetooth) check_bluetooth 30 ;;
     gpu) check_gpu 30 ;;
-    *) echo "usage: hardware-check [storage|wifi|touch|keys|charge|motion|bluetooth|gpu]"; exit 2 ;;
+    audio) check_audio ;;
+    *) echo "usage: hardware-check [storage|wifi|touch|keys|charge|motion|bluetooth|gpu|audio]"; exit 2 ;;
 esac
