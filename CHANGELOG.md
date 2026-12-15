@@ -11,6 +11,9 @@ is missing or empty.
 
 ## Unreleased
 
+- On a system started with `orchard launch --disk`, `fstrim /` no longer
+  stalls all disk I/O when it trims a range larger than 32 MiB.
+
 - The iPhone 8 gets SmartIO and audio codec firmware and an ALSA profile
   for the internal microphone and speakers. Playback and recording were
   tested on the Global model (D20). The microphone level is low at unity
