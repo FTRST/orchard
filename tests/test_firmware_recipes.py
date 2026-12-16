@@ -30,6 +30,26 @@ class FirmwareRecipes(unittest.TestCase):
                 for output in recipe['outputs']:
                     self.assertTrue(output['destination'].startswith('lib/firmware/'))
 
+    def test_iphone_8_extracts_smartio_and_its_own_callan_firmware(self):
+        for board in ('d20', 'd201'):
+            with self.subTest(board=board):
+                recipe = json.loads((ROOT / 'devices' / board / 'firmware.json').read_text())
+                sio, = [out for out in recipe['outputs']
+                        if out['destination'] == 'lib/firmware/apple/t8015-smartio.bin']
+                self.assertEqual(sio['steps'], [{
+                    'step': 'section-from-kernelcache@1', 'input': 'kernelcache',
+                    'bundle': 'com.apple.driver.AppleT8015SmartIO',
+                    'segment': '__DATA', 'section': '__firmware',
+                }])
+                name = f'{board.upper()}_CallanFirmware.im4p'
+                self.assertEqual(recipe['inputs'][name]['ipsw']['zip'], f'Firmware/{name}')
+                clp, = [out for out in recipe['outputs']
+                        if out['destination'] == 'lib/firmware/apple/cs42l75-clp.bin']
+                self.assertEqual(clp['steps'], [
+                    {'step': 'im4p-payload@1', 'input': name},
+                    {'step': 'cs42l75-clp@1'},
+                ])
+
     def test_a11_extracts_the_same_decoder_section_alongside_the_encoder(self):
         sections = set()
         for path in RECIPES:

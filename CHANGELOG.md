@@ -11,6 +11,10 @@ is missing or empty.
 
 ## Unreleased
 
+- The iPhone 8 gets SmartIO and audio codec firmware and an ALSA profile
+  for the internal microphone and speakers. Playback and recording were
+  tested on the Global model (D20). The microphone level is low at unity
+  gain. The GSM model (D201) is untested.
 - The console's touch keyboard picks up input devices that appear after it
   started, such as the iPad 6's Pencil input, which registers only once the
   touchscreen's firmware has booted. It also draws itself again when the

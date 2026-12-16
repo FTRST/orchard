@@ -110,6 +110,7 @@ recipe. Where a new device's firmware usually is:
 | Bluetooth | patchram embedded in `usr/sbin/BlueTool` (`bluetool-hcd@1`) |
 | Touch | `usr/share/firmware/multitouch/<Board>.mtprops` |
 | Video encoder (A10) | AppleAVE2 in iOS 14's kernelcache (`ave2-firmware-from-kernelcache@1`). iOS 15 ships a later build in `Firmware/ave/`, which the driver doesn't speak |
+| SmartIO (A11 iPhone 8 and 8 Plus) | The `__DATA,__firmware` section of `com.apple.driver.AppleT8015SmartIO` in the kernelcache (`section-from-kernelcache@1`). The SIO driver needs `apple/t8015-smartio.bin` for audio DMA. |
 | SmartIO, video decoder | the kernelcache (`smartio-from-kernelcache@1`, `im4p-payload@1`) |
 | Video decoder (A11) | [AppleAVD](bring-up/t8015-avd.md) in the iOS 16.7.16 (20H392) kernelcache. The driver verifies and loads the Rose image from its `__TEXT,__const` section. The iPhone X recipes use the pinned iPhone 8 Plus kernelcache for this section. |
 | Video encoder (A11) | the "cronus" image of AppleAVE2 in the kernelcache of iOS 14.5 (18E199), where the kext is merged into the kernel (`ave2-firmware-from-kernelcache@1`, a `restore` input). One image for the chip: the iPhone 8 and 8 Plus share `kernelcache.release.iphone10`, and the iPhone X's `kernelcache.release.iphone10b` holds the same bytes, so every A11 phone's recipe installs it from its own family's restore image |
@@ -175,7 +176,7 @@ The CLI used to do that; it isn't needed for recipes any more.
 | `h4isp-from-services@1` | `input` (armv7s dyld cache), optional `module` | `h4isp-firmware.bin` when `module` is omitted, or the set-file for the named iOS module (e.g. `8111_01XX`). Each output is checked against its size, header and recipe SHA-256. |
 | `gunzip@1` | `input` | the contents of a gzip file, every member, each checked against its CRC and length |
 | `zip-member@1` | `input` (a ZIP archive, e.g. the baseband's `.bbfw`), `member` | one member of the ZIP, checked against its CRC (the iPhone 6s modem's `sbl1.mbn`); needs orchard (tools) 0.3.23 or later |
-| `cs42l75-clp@1` | `input` (`Firmware/<Board>_CallanFirmware.im4p`) | the CS42L75 audio codec's speaker-protection firmware (iPhone 8 Plus, XR, XS, XS Max) |
+| `cs42l75-clp@1` | `input` (`Firmware/<Board>_CallanFirmware.im4p`) | the CS42L75 audio codec's speaker-protection firmware (iPhone 8, 8 Plus, XR, XS, XS Max) |
 | `isp-setfiles-from-dyld-cache@1` | `input` (the dyld cache file with `H6ISP.mediacapture`'s `__TEXT`), `data` (additional recipe input: the file with its `__DATA`), `module` (as in the set-file's name, `9611_01XX`) | an A8 or A9 camera set-file: the array H6ISP's selector stores next to the name `/usr/local/share/firmware/isp/<module>.dat`, inside the image's `__DATA` sections, 0x14 to 0x20000 bytes, starting with the module id and version in BCD. Found by that name, not by address. The cache files are read in parts, only where H6ISP is, so their size doesn't matter and their inputs need no hash (the output's pins it); on iOS 12 `data` names the same input as `input` |
 | `aop-image@1` | `coprocessor` | one image (`AOP`, `AOP_ext`) of an AOP firmware container, the OSSerializeBinary payload of `Firmware/AOP/aopfw-*.im4p` |
 | `z2fw-from-mtprops@1` | `input`, `profile`, `packet`, `load_address`, `hbpp_version` | Z2 touch firmware with calibration records |

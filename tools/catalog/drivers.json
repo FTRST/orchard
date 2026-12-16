@@ -82,6 +82,8 @@
     ],
     "d20": [
       "accelerometer",
+      "audio_input",
+      "audio_output",
       "backlight",
       "battery",
       "bluetooth_audio",
@@ -98,6 +100,8 @@
     ],
     "d201": [
       "accelerometer",
+      "audio_input",
+      "audio_output",
       "backlight",
       "battery",
       "bluetooth_audio",
