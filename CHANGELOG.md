@@ -11,6 +11,13 @@ is missing or empty.
 
 ## Unreleased
 
+- First Orchard boot on the iPad 4 (Wi-Fi) (`p101`, A6X) in RAM (ibss route):
+  display, the LIS331DLH accelerometer, read-only NAND (raw MTD) and the USB
+  serial console work; the AK8975 compass reads; the L3G4200D gyro reads but
+  its motion response is unconfirmed; the SGX554 GPU is identified only; no
+  Wi-Fi, Bluetooth, battery, touch or buttons in the armv7 tree yet. Needs the
+  tools change that sends the iPad 4 iBEC without the APTicket bypass.
+
 - First verified Orchard boot on the iPhone 11 (`n104`, A13) over usbliter8
   (`ibss` route): display, touchscreen (with manual `modprobe apple_hidspi_ts`),
   SMC buttons, read-only NVMe, battery status, USB serial and USB network
