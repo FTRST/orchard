@@ -11,6 +11,11 @@ is missing or empty.
 
 ## Unreleased
 
+- The iPhone 8 gets SmartIO and audio codec firmware and an ALSA profile
+  for the internal microphone and speakers. Playback and recording were
+  tested on the Global model (D20). The microphone level is low at unity
+  gain. The GSM model (D201) is untested.
+
 - The iPhone XR camera support notes now cover rear and front colour
   video, the signed file needed for the front camera and automatic
   power-down after use.
