@@ -117,7 +117,7 @@
       "ipsw": {
         "rootfs": "System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64",
         "range": [
-          1470115840,
+          1469329408,
           18544
         ],
         "restore": {
@@ -134,7 +134,7 @@
       "ipsw": {
         "rootfs": "System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64",
         "range": [
-          1470263296,
+          1469476864,
           42476
         ],
         "restore": {

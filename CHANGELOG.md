@@ -15,6 +15,11 @@ is missing or empty.
   for the internal microphone and speakers. Playback and recording were
   tested on the Global model (D20). The microphone level is low at unity
   gain. The GSM model (D201) is untested.
+
+- The iPhone XR camera support notes now cover rear and front colour
+  video, the signed file needed for the front camera and automatic
+  power-down after use.
+
 - The console's touch keyboard picks up input devices that appear after it
   started, such as the iPad 6's Pencil input, which registers only once the
   touchscreen's firmware has booted. It also draws itself again when the
@@ -57,6 +62,9 @@ is missing or empty.
   reads its answers in small pieces, and tries a piece again when the kernel
   is short of memory for it, instead of ending the session and stalling the
   system's disk for 15 s about every 17 s.
+- `--disk` devices keep about 32 MiB less memory locked for the disk, and the
+  computer's answers to reads it already has reach the system while a large
+  write is still going out to it, instead of waiting for the write to finish.
 
 - Intel iPhone 8, 8 Plus and X models gain an XMM7480 modem transport.
   The iPhone 8 Plus also exposes a voice audio port. Cellular service
