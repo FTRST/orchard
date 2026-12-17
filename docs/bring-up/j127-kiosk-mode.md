@@ -113,6 +113,36 @@ session/mode, not a PIN-less modification of the normal desktop lock.
 - **Touch wake vs app input:** consume the first wake tap; test touchscreen and physical Home/Power.
 - **Upstream:** changes to `powerd.c`, `powerctl.c`, `login-session`, and Settings need tests and upstream PRs; keep maintenance mode default unchanged.
 
+## Upstream-first PR sequence
+
+General Omarchy improvements go to `OrchardLinux/omarchy-a` `main` first; j127-specific work
+stays on our fork/branches and rebases on the merged upstream.
+
+1. **Upstream `omarchy-a` — `feat/powerd-blank-screen`** (general)
+   - Separate screen-off from locking in `omarchy-powerd`: a blank/screen-off-only idle mode that
+     darkens the backlight without locking, blocking input, or suspending; touch/Home/Power wakes.
+   - `omarchy-powerctl` `blank`/`screen-off` command and status; `idle.blank` config alongside
+     `idle.lock`; tests in `tests/test_powerd.py`; `docs/power-and-lock.md`.
+2. **Upstream `omarchy-a` — `feat/settings-screen-lock`** (general, stacked after 1 or independent
+   where possible)
+   - Settings UI: `Screen off after`, `Lock after`, and a `Require PIN on wake` / `Never lock`
+     control; persist through `shell.json`; tests for the settings/config model.
+   - This is the general fix for the missing settings and the PIN-required gap; kiosk mode is not
+     required for general users.
+3. **Upstream `omarchy-a` — optional generic `Stay awake` / `Disable sleep` control** if the
+   kiosk soak shows the sleep-inhibit primitive is broadly useful; keep j127-specific suspend
+   workaround out of upstream unless it is a general fix.
+4. **Upstream `OrchardLinux/linux` / `orchard`** — camera DTS (`s8001-j127.dts` platform-id 0x8c,
+   `&isp`/`&dart_isp`), audio PR #511, GPU stable Mesa rebuild, catalog/docs sync.
+5. **j127 project branch (`fork/j127-bringup` / kiosk branch)** — kiosk session
+   (`OMARCHY_KIOSK=1`, `OMARCHY_START_LOCKED=0`, `idle.lock=0`, `idle.blank`), containerized
+   WebRTC Skelly app, app-level PIN exit, watchdog, and j127 config; rebased after upstream merges.
+   If a generic kiosk-session primitive is cleanly reusable later, upstream it separately.
+
+Rule: upstream PRs contain only general changes + tests + docs; no j127-only paths, PINs, Skelly
+app code, or device-specific workarounds. Project specifics are layered on top after the upstream
+merge.
+
 ## References
 
 - `docs/power-and-lock.md` — state machine, idle/lock/suspend transitions, wake rules.
