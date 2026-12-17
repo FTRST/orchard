@@ -16,6 +16,9 @@ is missing or empty.
   (OrchardLinux/linux#564). Tested on a J82 (regas999). The headset
   microphone is not supported.
 
+- iPad Pro 9.7-inch (Wi-Fi, J127): the built-in microphones record; they
+  need the kernel's J127 audio capture change (OrchardLinux/linux#511).
+
 - Device reports from 21 to 23 December: the iPhone 7 Plus (Qualcomm, D11)
   shows its installed desktop and runs from storage; the iPhone 8 (GSM, D201)
   has working Wi-Fi and charging; the iPhone 7 Plus (Intel, D111) has a
