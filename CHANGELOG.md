@@ -11,6 +11,10 @@ is missing or empty.
 
 ## Unreleased
 
+- The iPhone XR camera support notes now cover rear and front colour
+  video, the signed file needed for the front camera and automatic
+  power-down after use.
+
 - The console's touch keyboard picks up input devices that appear after it
   started, such as the iPad 6's Pencil input, which registers only once the
   touchscreen's firmware has booted. It also draws itself again when the
