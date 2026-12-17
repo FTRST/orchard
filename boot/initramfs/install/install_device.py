@@ -805,6 +805,11 @@ def set_pin(root, user, uid, gid, pin):
     tally.mkdir(parents=True, exist_ok=True)
     os.chown(tally, uid, gid)
     tally.chmod(0o700)
+    # The image may ship /var/lib/orchard as 0700 root:root. The lock screen
+    # runs PAM as the user and must reach the user-owned tally below it, so
+    # the parent has to stay traversable.
+    parent = tally.parent
+    parent.chmod(stat.S_IMODE(parent.stat().st_mode) | 0o011)
     # greetd checks the PIN as root: an existing user-owned tally keeps the
     # lock screen, which runs as the user, able to read and reset it.
     write_file(tally / user, '', 0o600, group=gid)
