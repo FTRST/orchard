@@ -11,6 +11,10 @@ is missing or empty.
 
 ## Unreleased
 
+- iPad mini 1 (P105): confirmed backlight control and screen-off working on
+  hardware (Dialog D1946 PMU WLED), corrected Touch ID to none (plain Home
+  button), and recorded live D1946 charging-control findings.
+
 - The iPhone 8 gets SmartIO and audio codec firmware and an ALSA profile
   for the internal microphone and speakers. Playback and recording were
   tested on the Global model (D20). The microphone level is low at unity
