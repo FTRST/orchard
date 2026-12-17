@@ -125,10 +125,15 @@ stays on our fork/branches and rebases on the merged upstream.
      only lights the screen. `idle.lock` still locks while blanked.
    - `omarchy-powerctl blank` and `blank-config SECONDS`; `idle.blank` config alongside `idle.lock`;
      tests in `tests/test_powerd.py` (133 pass on Linux); `docs/power-and-lock.md`.
-2. **Upstream `omarchy-a` — `feat/settings-screen-lock`** (general, stacked after 1 or independent
-   where possible)
-   - Settings UI: `Screen off after`, `Lock after`, and a `Require PIN on wake` / `Never lock`
-     control; persist through `shell.json`; tests for the settings/config model.
+2. **Upstream `omarchy-a` — `feat/settings-screen-lock`** (general, stacked after 1) — **PR #522 opened**
+   (`https://github.com/OrchardLinux/omarchy-a/pull/522`, branch `feat/settings-screen-lock`, includes #521's commit)
+   - Settings UI: **Display → Always on display** (Stay Awake) and **Screen off after** (`idle.blank`);
+     **Security → Lock & PIN** with **Require PIN on wake** (`security.requirePin`, pinless lock bypass and
+     startup-lock skip) and **Lock after** (`idle.lock`); shared `IdleSettingsModel.js`; persist through
+     `shell.json`; tests in `tests/test_settings_layout.py` and `tests/test_lock_request_retry.py`; docs.
+   - Tested on iPad before opening: 167 tests OK (`test_powerd` 133, settings, lock, idle refresh, upstream files);
+     live pinless boot, pinless lock request, blank, always-on display and lock-after paths verified; Settings
+     pages open with `contentReady: true`.
    - This is the general fix for the missing settings and the PIN-required gap; kiosk mode is not
      required for general users.
 3. **Upstream `omarchy-a` — optional generic `Stay awake` / `Disable sleep` control** if the
