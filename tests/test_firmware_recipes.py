@@ -50,6 +50,24 @@ class FirmwareRecipes(unittest.TestCase):
                     {'step': 'cs42l75-clp@1'},
                 ])
 
+    def test_a7_reuses_the_gpu_kernelcache_for_vxd393(self):
+        images = set()
+        for path in RECIPES:
+            board = tomllib.loads(path.with_name('device.toml').read_text())
+            if board['match']['dfu']['chip'] != 0x8960:
+                continue
+            with self.subTest(board=path.parent.name):
+                recipe = json.loads(path.read_text())
+                decoder, = [output for output in recipe['outputs']
+                            if output['destination'] == 'lib/firmware/apple/vxd-fsa.bin']
+                step, = decoder['steps']
+                self.assertEqual(step['step'], 'vxd393-firmware-from-kernelcache@1')
+                gpu, = [s for output in recipe['outputs'] for s in output['steps']
+                        if s['step'] == 'agx-g3-ldr-from-kernelcache@1']
+                self.assertEqual(step['input'], gpu['input'])
+                images.add((recipe['inputs'][step['input']]['sha256'], decoder['sha256']))
+        self.assertEqual(len(images), 1)
+
     def test_a11_extracts_the_same_decoder_section_alongside_the_encoder(self):
         sections = set()
         for path in RECIPES:

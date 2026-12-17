@@ -58,6 +58,10 @@ is missing or empty.
   video, the signed file needed for the front camera and automatic
   power-down after use.
 
+- A7 devices now extract the firmware for the VXD393 H.264 decoder from
+  the same kernelcache they already use for the GPU. Update the Orchard
+  tools before using this catalog on A7. Version 0.4.20 cannot prepare
+  the board's peripheral firmware with the new recipe.
 - The console's touch keyboard picks up input devices that appear after it
   started, such as the iPad 6's Pencil input, which registers only once the
   touchscreen's firmware has booted. It also draws itself again when the
