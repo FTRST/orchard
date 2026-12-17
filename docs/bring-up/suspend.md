@@ -181,6 +181,23 @@ charger, then waking on unplug and on plug, with the screen lighting by itself.
 The charge rate during sleep was not recorded, and neither was USB data coming
 back on a Mac after the test.
 
+## USB gadget wake on A9X iPads
+
+The A9X iPads (J127, J128, J98a, J99a) use the same Tristar charger wake-on-
+unplug path, but were missing from `dwc2_wake_on_unplug` in
+`drivers/usb/dwc2/params.c`. `s2idle_keep_session` therefore kept the USB
+device session up over sleep and armed its interrupt for host traffic. On a
+J127 connected to a USB host this woke the tablet every ~12 s
+(`dwc2 20c100000.usbdev: keeping the USB session over sleep (L0)`,
+`wakeup_irq 45 = 20c100000.usbdev`), so idle suspend never held and the lock
+screen was interrupted repeatedly.
+
+Disabling `20c100000.usbdev/power/wakeup` at runtime on the J127 let
+`rtcwake -m freeze -s 15` sleep to the RTC alarm: `wakeup_irq 56`,
+`suspend_stats success` 28 -> 29. The kernel change adds the four A9X boards
+to `dwc2_wake_on_unplug`, so the USB session disconnects and reconnects as on
+the other charger-wake boards; charger, buttons and RTC still wake.
+
 ## Bringing up another board
 
 1. **Domains.** In the board's DT, find the domain of the GPIO controller the
