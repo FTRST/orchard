@@ -118,11 +118,13 @@ session/mode, not a PIN-less modification of the normal desktop lock.
 General Omarchy improvements go to `OrchardLinux/omarchy-a` `main` first; j127-specific work
 stays on our fork/branches and rebases on the merged upstream.
 
-1. **Upstream `omarchy-a` — `feat/powerd-blank-screen`** (general)
+1. **Upstream `omarchy-a` — `feat/powerd-blank-screen`** (general) — **PR #521 opened**
+   (`https://github.com/OrchardLinux/omarchy-a/pull/521`, branch `feat/powerd-blank-screen`, base `main` `444fc81`)
    - Separate screen-off from locking in `omarchy-powerd`: a blank/screen-off-only idle mode that
-     darkens the backlight without locking, blocking input, or suspending; touch/Home/Power wakes.
-   - `omarchy-powerctl` `blank`/`screen-off` command and status; `idle.blank` config alongside
-     `idle.lock`; tests in `tests/test_powerd.py`; `docs/power-and-lock.md`.
+     darkens the backlight without locking or suspending; input is held so the first touch/Home/Power
+     only lights the screen. `idle.lock` still locks while blanked.
+   - `omarchy-powerctl blank` and `blank-config SECONDS`; `idle.blank` config alongside `idle.lock`;
+     tests in `tests/test_powerd.py` (133 pass on Linux); `docs/power-and-lock.md`.
 2. **Upstream `omarchy-a` — `feat/settings-screen-lock`** (general, stacked after 1 or independent
    where possible)
    - Settings UI: `Screen off after`, `Lock after`, and a `Require PIN on wake` / `Never lock`
@@ -147,7 +149,7 @@ merge.
 
 - `docs/power-and-lock.md` — state machine, idle/lock/suspend transitions, wake rules.
 - `desktop/configuration/powerd.c`, `desktop/configuration/powerctl.c` — daemon/CLI.
-- `desktop/shell/shell/plugins/services/idle/Service.qml` — shell `idle.lock`/`idle.screensaver` -> `idle-config`.
+- `desktop/shell/shell/plugins/services/idle/Service.qml` — shell `idle.lock`/`idle.blank`/`idle.screensaver` -> `idle-config`/`blank-config`.
 - `desktop/shell/shell/plugins/lock/Service.qml` — lock screen, PIN PAM, `OMARCHY_START_LOCKED`.
 - `desktop/configuration/login-session` — greetd autologin and `OMARCHY_START_LOCKED=1`.
 - `desktop/shell/shell/settings/DisplayPage.qml`, `PowerPage.qml`, `SettingsLayout.js` — current settings surfaces.
