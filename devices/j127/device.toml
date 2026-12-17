@@ -62,5 +62,5 @@ usb_host = "missing"
 audio_output = "untested" # RAM hardware-check 2026-12-14: iPad Pro Headphones (CS42L83) and S8001 Speakers cards exist with playback PCMs; no sound was played
 audio_input = "missing" # no capture PCM or capture route; microphone is the next bring-up item
 vibration = "none"
-camera = "missing" # the camera ISP and its firmware are in (linux#403, orchard#811), but the J127 cameras stay off in its device tree until its sensor-type (apple,platform-id) is read from its own ADT
+camera = "missing" # NOT WORKING on the installed J127: no t8010-isp module/video nodes (only apple-vxd on video0/video1); the camera ISP and firmware are in (linux#403, orchard#811), and the J127 ADT `arm-io/isp` sensor-type is now read as 0x8c (DeviceTree.adt), but s8001-j127.dts leaves &isp and &dart_isp off. Next: set apple,platform-id = <0x8c> and status = "okay" on &isp and &dart_isp, rebuild the DTB, load t8010_isp and check for rear/front video nodes (FTRST, 2026-12-17)
 video_decode_hevc = "working" # apple-vxd (/dev/video0, S265 -> NV12) via GStreamer v4l2slh265dec: 30/30 320x240 and 10/10 1280x720 HEVC frames bit-exact against FFmpeg software decode, 49 ms for 10 720p frames, no kernel errors (FTRST, J127, 2026-12-17)
