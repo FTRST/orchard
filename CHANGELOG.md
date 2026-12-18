@@ -11,6 +11,13 @@ is missing or empty.
 
 ## Unreleased
 
+- iPad Pro 9.7-inch (Wi-Fi, `j127`): first device results, from
+  hardware-check in RAM and an installed Omarchy A on the whole disk.
+  Display, backlight, touch, buttons, accelerometer, gyroscope, storage read
+  and write, Wi-Fi, battery, charging, sleep and wake, USB networking and
+  the four speakers work. The ibss route starts it from an Apple M1 running
+  Linux. GPU desktop still fails in Mesa (G5P); Bluetooth is untested.
+
 - iPad 6 (Cellular, `j72b`): an installed Omarchy A was tested on the
   device (orchard#945). Display, screen off, backlight, GPU desktop, Wi-Fi,
   Bluetooth audio, light sensor, storage write, charging, sleep and wake,
