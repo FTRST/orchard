@@ -18,6 +18,11 @@ is missing or empty.
   decoding work. Cellular and Touch ID are not supported. Bluetooth input,
   charging control and USB host are untested.
 
+- Installing writes the system image without first reading back every block
+  of the partition, which only a resent image after a cut-off stream needs.
+  The install system also tells the computer how long it spent reading,
+  writing and flushing, so a slow install shows where its time went.
+
 - The iPhone 8 gets SmartIO and audio codec firmware and an ALSA profile
   for the internal microphone and speakers. Playback and recording were
   tested on the Global model (D20). The microphone level is low at unity
