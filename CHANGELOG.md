@@ -11,6 +11,11 @@ is missing or empty.
 
 ## Unreleased
 
+- The iPad 6 gets its rear and front cameras. Tested on the Cellular model
+  (J72b): the rear camera streams up to 1920x1080 at about 29 fps and takes
+  8 MP stills, the front camera streams up to 1280x960. The Wi-Fi model
+  (J71b) is untested.
+
 - Installing writes the system image without first reading back every block
   of the partition, which only a resent image after a cut-off stream needs.
   The install system also tells the computer how long it spent reading,
