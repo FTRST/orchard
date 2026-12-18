@@ -11,6 +11,11 @@ is missing or empty.
 
 ## Unreleased
 
+- The iPad 6 gets its rear and front cameras. Tested on the Cellular model
+  (J72b): the rear camera streams up to 1920x1080 at about 29 fps and takes
+  8 MP stills, the front camera streams up to 1280x960. The Wi-Fi model
+  (J71b) is untested.
+
 - The iPhone 8 gets SmartIO and audio codec firmware and an ALSA profile
   for the internal microphone and speakers. Playback and recording were
   tested on the Global model (D20). The microphone level is low at unity
