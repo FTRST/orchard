@@ -11,6 +11,13 @@ is missing or empty.
 
 ## Unreleased
 
+- iPad 6 (Cellular, `j72b`): an installed Omarchy A was tested on the
+  device (orchard#945). Display, screen off, backlight, GPU desktop, Wi-Fi,
+  Bluetooth audio, light sensor, storage write, charging, sleep and wake,
+  speakers (quiet), microphone (noisy), USB serial and hardware H.265
+  decoding work. Cellular and Touch ID are not supported. Bluetooth input,
+  charging control and USB host are untested.
+
 - The iPad 6 gets its rear and front cameras. Tested on the Cellular model
   (J72b): the rear camera streams up to 1920x1080 at about 29 fps and takes
   8 MP stills, the front camera streams up to 1280x960. The Wi-Fi model
