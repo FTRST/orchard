@@ -14,6 +14,29 @@ is missing or empty.
 - iPad mini 1 (P105): confirmed backlight control and screen-off working on
   hardware (Dialog D1946 PMU WLED), corrected Touch ID to none (plain Home
   button), and recorded live D1946 charging-control findings.
+- iPad Pro 9.7-inch (Wi-Fi, `j127`): first device results, from
+  hardware-check in RAM and an installed Omarchy A on the whole disk.
+  Display, backlight, touch, buttons, accelerometer, gyroscope, storage read
+  and write, Wi-Fi, battery, charging, sleep and wake, USB networking and
+  the four speakers work. The ibss route starts it from an Apple M1 running
+  Linux. GPU desktop still fails in Mesa (G5P); Bluetooth is untested.
+
+- iPad 6 (Cellular, `j72b`): an installed Omarchy A was tested on the
+  device (orchard#945). Display, screen off, backlight, GPU desktop, Wi-Fi,
+  Bluetooth audio, light sensor, storage write, charging, sleep and wake,
+  speakers (quiet), microphone (noisy), USB serial and hardware H.265
+  decoding work. Cellular and Touch ID are not supported. Bluetooth input,
+  charging control and USB host are untested.
+
+- The iPad 6 gets its rear and front cameras. Tested on the Cellular model
+  (J72b): the rear camera streams up to 1920x1080 at about 29 fps and takes
+  8 MP stills, the front camera streams up to 1280x960. The Wi-Fi model
+  (J71b) is untested.
+
+- Installing writes the system image without first reading back every block
+  of the partition, which only a resent image after a cut-off stream needs.
+  The install system also tells the computer how long it spent reading,
+  writing and flushing, so a slow install shows where its time went.
 
 - The iPhone 8 gets SmartIO and audio codec firmware and an ALSA profile
   for the internal microphone and speakers. Playback and recording were
@@ -60,6 +83,9 @@ is missing or empty.
 - Confirmed desktop acceleration on the GSM iPhone 8 Plus (D211).
   Omarchy A draws the desktop on the A11 GPU, which went back to sleep
   after the animation.
+
+- Confirmed both cameras, microphone input, the gyroscope and the ambient
+  light sensor on the iPad Air (Cellular, J72).
 
 - `orchard launch --disk` keeps its disk on devices with little memory, such
   as the 512 MB iPad mini: the device sends the computer's disk requests and
