@@ -11,6 +11,15 @@ is missing or empty.
 
 ## Unreleased
 
+- First Orchard boot on the iPad 4 (Wi-Fi) (`p101`, A6X) in RAM (ibss route):
+  display, the LIS331DLH accelerometer and the USB serial console work; the
+  raw NAND reads, but the flash translation layer does not come up yet, so
+  internal storage is not readable; the AK8975 compass reads; the L3G4200D
+  gyro reads but its motion response is unconfirmed; the SGX554 GPU is
+  identified only; no Wi-Fi, Bluetooth, battery, touch or buttons in the
+  armv7 tree yet. Needs the tools change that sends the iPad 4 iBEC without
+  the APTicket bypass.
+
 - On a system started with `orchard launch --disk`, `fstrim /` no longer
   stalls all disk I/O when it trims a range larger than 32 MiB.
 - iPad mini 1 (P105): confirmed backlight control and screen-off working on
