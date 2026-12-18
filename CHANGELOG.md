@@ -12,11 +12,63 @@ is missing or empty.
 ## Unreleased
 
 - First Orchard boot on the iPad 4 (Wi-Fi) (`p101`, A6X) in RAM (ibss route):
-  display, the LIS331DLH accelerometer, read-only NAND (raw MTD) and the USB
-  serial console work; the AK8975 compass reads; the L3G4200D gyro reads but
-  its motion response is unconfirmed; the SGX554 GPU is identified only; no
-  Wi-Fi, Bluetooth, battery, touch or buttons in the armv7 tree yet. Needs the
-  tools change that sends the iPad 4 iBEC without the APTicket bypass.
+  display, the LIS331DLH accelerometer and the USB serial console work; the
+  raw NAND reads, but the flash translation layer does not come up yet, so
+  internal storage is not readable; the AK8975 compass reads; the L3G4200D
+  gyro reads but its motion response is unconfirmed; the SGX554 GPU is
+  identified only; no Wi-Fi, Bluetooth, battery, touch or buttons in the
+  armv7 tree yet. Needs the tools change that sends the iPad 4 iBEC without
+  the APTicket bypass.
+
+- On a system started with `orchard launch --disk`, `fstrim /` no longer
+  stalls all disk I/O when it trims a range larger than 32 MiB.
+- iPad mini 1 (P105): confirmed backlight control and screen-off working on
+  hardware (Dialog D1946 PMU WLED), corrected Touch ID to none (plain Home
+  button), and recorded live D1946 charging-control findings.
+- iPad Pro 9.7-inch (Wi-Fi, `j127`): first device results, from
+  hardware-check in RAM and an installed Omarchy A on the whole disk.
+  Display, backlight, touch, buttons, accelerometer, gyroscope, storage read
+  and write, Wi-Fi, battery, charging, sleep and wake, USB networking and
+  the four speakers work. The ibss route starts it from an Apple M1 running
+  Linux. GPU desktop still fails in Mesa (G5P); Bluetooth is untested.
+
+- iPad 6 (Cellular, `j72b`): an installed Omarchy A was tested on the
+  device (orchard#945). Display, screen off, backlight, GPU desktop, Wi-Fi,
+  Bluetooth audio, light sensor, storage write, charging, sleep and wake,
+  speakers (quiet), microphone (noisy), USB serial and hardware H.265
+  decoding work. Cellular and Touch ID are not supported. Bluetooth input,
+  charging control and USB host are untested.
+
+- The iPad 6 gets its rear and front cameras. Tested on the Cellular model
+  (J72b): the rear camera streams up to 1920x1080 at about 29 fps and takes
+  8 MP stills, the front camera streams up to 1280x960. The Wi-Fi model
+  (J71b) is untested.
+
+- Installing writes the system image without first reading back every block
+  of the partition, which only a resent image after a cut-off stream needs.
+  The install system also tells the computer how long it spent reading,
+  writing and flushing, so a slow install shows where its time went.
+
+- The iPhone 8 gets SmartIO and audio codec firmware and an ALSA profile
+  for the internal microphone and speakers. Playback and recording were
+  tested on the Global model (D20). The microphone level is low at unity
+  gain. The GSM model (D201) is untested.
+
+- The iPhone XR camera support notes now cover rear and front colour
+  video, the signed file needed for the front camera and automatic
+  power-down after use.
+
+- The console's touch keyboard picks up input devices that appear after it
+  started, such as the iPad 6's Pencil input, which registers only once the
+  touchscreen's firmware has booted. It also draws itself again when the
+  console clears the screen, after a failed login for example, and no longer
+  logs missing config files as invalid ones.
+
+- iPad 8, iPad Air 3 and iPad 9: a keyboard case on the Smart Connector types
+  from boot, on the console and on desktops, with nothing to pair
+  (`orchard-smart-connector`, docs/keyboards.md). Tested with a Logitech
+  Rugged Combo 3 on the iPad 8; it needs Orchard's kernel with the
+  connector's controller in the device tree.
 
 - First verified Orchard boot on the iPhone 11 (`n104`, A13) over usbliter8
   (`ibss` route): display, touchscreen (with manual `modprobe apple_hidspi_ts`),
@@ -43,11 +95,21 @@ is missing or empty.
   Omarchy A draws the desktop on the A11 GPU, which went back to sleep
   after the animation.
 
+- Confirmed both cameras, microphone input, the gyroscope and the ambient
+  light sensor on the iPad Air (Cellular, J72).
+
 - `orchard launch --disk` keeps its disk on devices with little memory, such
   as the 512 MB iPad mini: the device sends the computer's disk requests and
   reads its answers in small pieces, and tries a piece again when the kernel
   is short of memory for it, instead of ending the session and stalling the
   system's disk for 15 s about every 17 s.
+- `--disk` devices keep about 32 MiB less memory locked for the disk, and the
+  computer's answers to reads it already has reach the system while a large
+  write is still going out to it, instead of waiting for the write to finish.
+
+- Intel iPhone 8, 8 Plus and X models gain an XMM7480 modem transport.
+  The iPhone 8 Plus also exposes a voice audio port. Cellular service
+  requires separate software and device-specific firmware.
 
 - iPad mini 1: the desktop runs on its GPU (confirmed on P105; P107 untested).
 

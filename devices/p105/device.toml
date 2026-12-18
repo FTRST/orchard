@@ -47,8 +47,8 @@ tested_by = ["shaynelegault", "andremonteiro95"]
 # States: working, untested, missing, none (features.toml).
 [features]
 display = "working"
-screen_off = "untested"
-backlight = "untested"
+screen_off = "working" # 2026-12-17 (andremonteiro95): apple-pmu-wled bl_power 0 -> 4 -> 0 toggled Dialog D1946 reg 0xd2 (0x3f -> 0x00 -> 0x3f, all 6 WLED strings off and restored); visually confirmed panel went completely dark with no glow and lit back up cleanly across 2 cycles while USB serial/network stayed up, 0 dmesg errors.
+backlight = "working" # 2026-12-17 (andremonteiro95): apple-pmu-wled (D1946 wled@d0, 0..2047) cycled 2047 -> 400 -> 100 -> 1679 -> 0 -> 2047; actual_brightness tracked every write, D1946 regs 0xd0/0xd1 tracked nonzero settings (ff/07 -> 32/00 -> 0c/04 -> d1/07 -> ff/07), and brightness=0 disabled WLED via 0xd2=0x00 with 0xd0=0xff d1=0x07 unchanged, 0 dmesg errors.
 gpu_desktop = "working" # 2026-12-15 (andremonteiro95): apple-sgx with 12H321 sgx543.fw and sgx543-p105/gl-event.pds: omarchy-gpu-probe passed in 0.4 s (PowerVR SGX543MP2, 768x1024), labwc (WLR_RENDERER=gles2) and Quickshell (QSG_RHI_BACKEND=opengl) ran 6,882 hardware 3D renders with 0 BIF_FAULTs and 97.5% zero-copy direct-scanout flips (0.41 -> 88.61 FPS on 768x1024 Wayland GLES2, median of 5 runs), and bwrap --tmpfs /sys/firmware --dev-bind /dev/dri /dev/dri kept PowerVR SGX543MP2.
 # 16 GB P105, 2026-11-30, Omarchy A running from the iPad's flash on kernels with
 # linux#33/#35/#36 (docs/bring-up/p105-16gb.md, "Results on 2026-11-30"):
@@ -66,7 +66,7 @@ buttons = "working"
 accelerometer = "working"
 gyroscope = "missing"
 light_sensor = "missing"
-touch_id = "missing"
+touch_id = "none" # iPad mini 1 (A1432) has a plain Home button with no Touch ID sensor and no biosensor/mesa node in the device tree.
 # On the 64 GB P105, the whole logical disk matched an independent
 # reconstruction from raw flash captured during the same boot.
 # A 64 MiB file written through SFTL survived fresh Linux recovery and two
@@ -90,6 +90,7 @@ storage_write = "untested"
 wifi = "working"
 # Only a Bluetooth speaker was paired; no input device has been tried.
 bluetooth_input = "untested"
+smart_connector = "none"
 # 2026-11-30: a speaker paired, connected and played audio; pairing survived overlay restore.
 bluetooth_audio = "working"
 cellular = "none"
@@ -99,7 +100,7 @@ battery = "working"
 # on a 2 A wall charger. The driver caps the input limit at 975 mA, so wall
 # charging is slower than iOS (linux#36; charger-type detection is future work).
 charging = "working"
-charging_control = "untested"
+charging_control = "untested" # 2026-12-17 (andremonteiro95): apple-pmu-usb power_supply sysfs (input_current_limit=975000, current_max=1000000, usb_type=[Unknown]) is read-only (0444) with no charge_behaviour/thresholds and "source: not detectable on this board, 1000 mA"; module params max_input_ma (100/500/750/975 mA) and armed (0/1) reprogrammed D1946 reg 0x3d (0x48 -> 0x22 -> 0x02), armed=1 alone left 0x3d at 0x02 until max_input_ma=0 was written, and post-rearm input_current_limit=975000 was measured while the final 0x3d register read timed out.
 suspend = "untested" # s2idle for the 32-bit Apple SoCs, Home and Hold as wake sources (linux#161); seen working on the iPad 3 (J2A)
 resume = "untested" # Home and Hold wake it (linux#161); seen working on the iPad 3 (J2A)
 # The issue #79 RAM boot verified both functions over the attached cable.

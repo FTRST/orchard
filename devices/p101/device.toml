@@ -51,6 +51,7 @@ storage_read = "missing" # 2026-12-16 on this P101 (bmtec, RAM boot): apple-sftl
 storage_write = "missing"
 wifi = "missing"
 bluetooth_input = "missing"
+smart_connector = "none"
 bluetooth_audio = "missing"
 cellular = "none"
 battery = "missing"
