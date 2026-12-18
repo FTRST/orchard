@@ -32,7 +32,7 @@ tested_by = ["pawelwos", "kn728570-2", "RayBB"] # RayBB: orchard#945: Omarchy A 
 
 # States: working, untested, missing, none (features.toml).
 [features]
-# Display DART/SMMU scanout is enabled behind the pipe-CRC gate; untested on A10.
+# Display DART/SMMU scanout is enabled behind the pipe-CRC gate (adbe_drv.c).
 display = "working" # 1536x2048 at 60 Hz on installed Omarchy A (RayBB, orchard#945, 2026-12-17); ADBE framebuffer and eDP panel come up with DRM nodes (kn728570-2, RAM hardware-check, orchard#684, 2026-12-08)
 screen_off = "working" # wlr-randr turns eDP-1 off and on again; open Qt apps lose their windows, a desktop issue (RayBB, orchard#945, 2026-12-17)
 backlight = "working" # 0-2047, the change is visible (RayBB, orchard#945, 2026-12-17); brightness set to 511 of 2047 and back to 1562 without errors (kn728570-2, RAM hardware-check, orchard#684, 2026-12-08)
