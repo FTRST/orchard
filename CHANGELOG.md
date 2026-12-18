@@ -74,6 +74,9 @@ is missing or empty.
   Omarchy A draws the desktop on the A11 GPU, which went back to sleep
   after the animation.
 
+- Confirmed both cameras, microphone input, the gyroscope and the ambient
+  light sensor on the iPad Air (Cellular, J72).
+
 - `orchard launch --disk` keeps its disk on devices with little memory, such
   as the 512 MB iPad mini: the device sends the computer's disk requests and
   reads its answers in small pieces, and tries a piece again when the kernel
