@@ -26,15 +26,16 @@ recipe = "firmware.json" # Pins this board's public IPSW; converts nothing until
 
 [support]
 status = "supported"
-tested_by = ["bmtec"] # 2026-12-16: first RAM boot of a P101 by the ibss route (checkm8 + pwned iBSS, kDFU); minimal-boot and hardware-check in RAM, iOS and storage untouched. The iPad 4 iBEC takes the signature patch without the APTicket bypass (OrchardLinux/tools, armv7-ibec-ticket-best-effort).
+tested_by = ["bmtec"] # 2026-12-16: first RAM boot of a P101 by the ibss route (checkm8 + pwned iBSS, kDFU); minimal-boot and hardware-check in RAM, iOS and storage untouched. The iPad 4 iBEC takes the signature patch without the APTicket bypass (OrchardLinux/tools#363).
 
 # States: working, untested, missing, none (features.toml).
 # States follow the kernel orchard builds (OrchardLinux/linux `armv7`): it has
 # the A6X's cores, watchdog and USB gadget, and the iPad 4 device trees
 # (OrchardLinux/linux#80, from the P103's Apple device tree). A P101 has now
-# booted it in RAM (bmtec, 2026-12-16): the display, the accelerometer,
-# read-only storage and the USB serial console are confirmed working; the rest
-# follows the kernel.
+# booted it in RAM (bmtec, 2026-12-16): the display, the accelerometer and
+# the USB serial console are confirmed working; the raw NAND reads, but the
+# SFTL did not come up, so storage_read is not working; the rest follows the
+# kernel.
 [features]
 display = "working" # 2026-12-16: DRM card0 and framebuffer fb0, 1536x2048, on iBoot's scanout, kernel console on the panel (bmtec, RAM boot). simpledrm on iBoot's scanout, turned upright (rotation = <90>, the iPad 3's panel), fbcon.
 screen_off = "missing"
@@ -46,7 +47,7 @@ accelerometer = "working" # 2026-12-16: LIS331DLH reads about 1.05 g at rest (z 
 gyroscope = "untested" # 2026-12-16: L3G4200D binds over I2C and reads live values (noise present, in_anglvel_x_scale 0.000153 rad/s) with a zero-rate bias (about -16/+11 dps) on this P101, but did not reflect attempted rotation (cable-limited, only gentle twists), so motion is unconfirmed (bmtec, RAM boot). In the same iPad 4 tree as the P103 (s5l8955x-ipad4.dtsi, linux#362); binds and answers WHO_AM_I 0xd3 on a P103
 light_sensor = "missing"
 touch_id = "none"
-storage_read = "working" # 2026-12-16: raw NAND read-only via H2FMI as MTD (apple-nand0..15, "16 CAUs, 2088 blocks ... read-only"); 4 MiB of /dev/mtd1ro read twice gives the same SHA-256; apple-sftl context read fails -74, so no FTL block device, raw MTD only (bmtec, RAM boot). Read-only H2FMI from the shared s5l8955x.dtsi (linux#305), working on a P103; the read cache and CDMA reads from the same dtsi (linux#373, on by default): 256 MiB in 12.5 s instead of 116 s on a P103
+storage_read = "missing" # 2026-12-16 on this P101 (bmtec, RAM boot): apple-sftl failed to probe, -74 reading the context, so no FTL block device and no iOS volume to read; only the raw NAND reads through H2FMI as MTD (apple-nand0..15, "16 CAUs, 2088 blocks ... read-only"; 4 MiB of /dev/mtd1ro read twice gives the same SHA-256). Why the context read fails here is unknown: the same read-only H2FMI and SFTL from the shared s5l8955x.dtsi (linux#305, linux#373) read the iOS system volume on a P103.
 storage_write = "missing"
 wifi = "missing"
 bluetooth_input = "missing"
