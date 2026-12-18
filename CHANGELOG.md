@@ -11,6 +11,13 @@ is missing or empty.
 
 ## Unreleased
 
+- iPad 6 (Cellular, `j72b`): an installed Omarchy A was tested on the
+  device (orchard#945). Display, screen off, backlight, GPU desktop, Wi-Fi,
+  Bluetooth audio, light sensor, storage write, charging, sleep and wake,
+  speakers (quiet), microphone (noisy), USB serial and hardware H.265
+  decoding work. Cellular and Touch ID are not supported. Bluetooth input,
+  charging control and USB host are untested.
+
 - The iPhone 8 gets SmartIO and audio codec firmware and an ALSA profile
   for the internal microphone and speakers. Playback and recording were
   tested on the Global model (D20). The microphone level is low at unity
