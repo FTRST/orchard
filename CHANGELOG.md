@@ -13,6 +13,9 @@ is missing or empty.
 
 - On a system started with `orchard launch --disk`, `fstrim /` no longer
   stalls all disk I/O when it trims a range larger than 32 MiB.
+- iPad mini 1 (P105): confirmed backlight control and screen-off working on
+  hardware (Dialog D1946 PMU WLED), corrected Touch ID to none (plain Home
+  button), and recorded live D1946 charging-control findings.
 - iPad Pro 9.7-inch (Wi-Fi, `j127`): first device results, from
   hardware-check in RAM and an installed Omarchy A on the whole disk.
   Display, backlight, touch, buttons, accelerometer, gyroscope, storage read
