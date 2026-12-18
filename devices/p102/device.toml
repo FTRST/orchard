@@ -34,9 +34,9 @@ tested_by = ["rodrigomairon"] # 2026-12-18: first RAM boot of a P102 (GSM) by th
 # the A6X's cores, watchdog and USB gadget, and the iPad 4 device trees
 # (OrchardLinux/linux#80, from the P103's Apple device tree). A P102 has now
 # booted it in RAM (2026-12-18): the display, the accelerometer, the compass
-# and the USB serial and network consoles are confirmed working; the raw NAND
-# reads, but the SFTL did not come up (-74), so storage_read is not working;
-# the rest follows the kernel.
+# and the USB serial and network consoles are confirmed working. The internal
+# storage read in one of two boots of the same kernel (see storage_read); the
+# rest follows the kernel.
 [features]
 display = "working" # 2026-12-18: DRM card0, 1536x2048, on iBoot's scanout, kernel console on the panel (RAM boot). simpledrm on iBoot's scanout, turned upright (rotation = <90>, the iPad 3's panel), fbcon.
 screen_off = "missing"
@@ -48,7 +48,7 @@ accelerometer = "working" # 2026-12-18: LIS331DLH reads about 1 g at rest (z -10
 gyroscope = "untested" # 2026-12-18: L3G4200D binds over I2C and reads live values (x -365, y -1, z 2823 raw) on this P102, but its response to rotation was not tested, so motion is unconfirmed (RAM boot). In the same iPad 4 tree as the P103 (s5l8955x-ipad4.dtsi, linux#362); binds and answers WHO_AM_I 0xd3 on a P103
 light_sensor = "missing"
 touch_id = "none"
-storage_read = "missing" # 2026-12-18 on this P102 (RAM boot): apple-sftl failed to probe, -74 reading the journal, so no FTL block device and no iOS volume to read; only the raw NAND reads through H2FMI as MTD (/dev/mtd0..16, "16 CAUs, 2088 blocks ... read-only"; 64 CDMA pages matched their PIO reads on both buses). This reproduces the P101's -74 on the GSM board; the same read-only H2FMI and SFTL from the shared s5l8955x.dtsi (linux#305, linux#373) read the iOS system volume on a P103.
+storage_read = "working" # 64 GB unit (16 CAUs, 2088 blocks of 2 MiB), read-only H2FMI and SFTL from the shared s5l8955x.dtsi (linux#305, linux#373). Intermittent, 2026-12-18 on this P102: of two RAM boots of the same kernel, the first failed the apple-sftl probe with -74 reading the journal, the second brought up applesftl0 read-only with the LwVM partitions p1 and p2; 256 MiB of p1 (HFSX) read twice, caches dropped, gave the same SHA-256 (34 s each). The check that refused the first boot is not identified.
 storage_write = "missing"
 wifi = "missing"
 bluetooth_input = "missing"

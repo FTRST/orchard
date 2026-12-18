@@ -13,10 +13,10 @@ is missing or empty.
 
 - First Orchard boot on the iPad 4 (GSM) (`p102`, A6X) in RAM (ibss route):
   display, the LIS331DLH accelerometer, the AK8975 compass and the USB serial
-  and network consoles work; the raw NAND reads, but `apple-sftl` fails the
-  probe (-74), so internal storage is not readable, as on the P101; the
-  L3G4200D gyro reads but its motion response is unconfirmed. First of the
-  three iPad 4 models' GSM board to run.
+  and network consoles work; the internal storage (64 GB) reads, read-only,
+  but not on every boot: the flash translation layer refused one of two
+  (-74); the L3G4200D gyro reads but its motion response is unconfirmed.
+  First of the three iPad 4 models' GSM board to run.
 
 - First Orchard boot on the iPad 4 (Wi-Fi) (`p101`, A6X) in RAM (ibss route):
   display, the LIS331DLH accelerometer and the USB serial console work; the
