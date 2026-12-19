@@ -11,6 +11,15 @@ is missing or empty.
 
 ## Unreleased
 
+- Omarchy A installs onto the internal flash of the iPad mini 1 (64 GB, and
+  16 GB units with the SanDisk package, P105 and P107) and the iPhone 5, and
+  boots from it: the kernel writes Apple's flash translation layer itself,
+  only into Linux's own partitions, while iOS's partitions stay read-only and
+  iOS keeps booting with its data. The same writer covers the 64 GB iPad 3
+  and the 64 GB iPad 4, not yet run on a device. Other flash layouts, such as
+  the 16 GB iPad mini 1 with the Hynix package, stay read-only. (shaynelegault,
+  alistairreay, brkosebay, lockekk; tested by andregdo, infirms)
+
 - First Orchard boot on the iPad 4 (Wi-Fi) (`p101`, A6X) in RAM (ibss route):
   display, the LIS331DLH accelerometer and the USB serial console work; the
   raw NAND reads, but the flash translation layer does not come up yet, so
