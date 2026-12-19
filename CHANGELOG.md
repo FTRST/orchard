@@ -37,6 +37,16 @@ is missing or empty.
 
 - On a system started with `orchard launch --disk`, `fstrim /` no longer
   stalls all disk I/O when it trims a range larger than 32 MiB.
+- iPad Pro 12.9-inch (Wi-Fi, `j98a`): first owner report. Screen on/off,
+  backlight, buttons, accelerometer, charging and charge control, speakers
+  and H.265 video decoding work; the gyroscope does not. The ibss route
+  failed there and the palera1n route started it. (corped12)
+- iPad Air 2 (Cellular, `j82`): charges while asleep and wakes when plugged
+  in; the charge limit works; the front camera's photo is upright.
+  (regas999)
+- iPhone 11 (`n104`): backlight control and screen off work. The iPhone SE
+  (2nd generation) and the iPad (9th generation) now have the same backlight
+  driver, not yet run there. (Yojx21)
 - iPad mini 1 (P105): confirmed backlight control and screen-off working on
   hardware (Dialog D1946 PMU WLED), corrected Touch ID to none (plain Home
   button), and recorded live D1946 charging-control findings.
