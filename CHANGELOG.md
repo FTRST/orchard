@@ -11,6 +11,12 @@ is missing or empty.
 
 ## Unreleased
 
+- First Orchard boot on the iPad 4 (GSM) (`p102`, A6X) in RAM (ibss route):
+  display, the LIS331DLH accelerometer, the AK8975 compass and the USB serial
+  and network consoles work; the internal storage (64 GB) reads, read-only,
+  but not on every boot: the flash translation layer refused one of two
+  (-74); the L3G4200D gyro reads but its motion response is unconfirmed.
+  First of the three iPad 4 models' GSM board to run.
 - Omarchy A installs onto the internal flash of the iPad mini 1 (64 GB, and
   16 GB units with the SanDisk package, P105 and P107) and the iPhone 5, and
   boots from it: the kernel writes Apple's flash translation layer itself,
