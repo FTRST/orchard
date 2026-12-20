@@ -37,6 +37,8 @@ implements.
   An output nobody has made from the real inputs yet has `pending` (why) in
   place of `sha256`. Builds don't install it, and every input it reads must
   be pinned. Whoever has the inputs measures it and pins the hash.
+- `unit` (optional): the phone's own files, which no restore image has and
+  no hash can pin ([below](#the-phones-own-files)).
 
 The host reads `ipsw` sources. The in-app installer reads `device` sources
 when a recipe lists them, and falls back to the IPSW when an input is
@@ -51,6 +53,54 @@ on every interface that reports it, before anything brings the interface up
 a stable, locally administered address derived from the device tree's
 `serial-number`, or, where the boot stage passes none, a random one for that
 boot.
+
+## The phone's own files
+
+Some firmware is made for one phone: the iPhone SE's modem (Mav10) boots only
+with that phone's baseband ticket, the modem images that ticket was signed
+for (the ones of the iOS version the phone runs) and the phone's own
+calibration. They live in iOS's unencrypted APFS volumes (Preboot, Baseband
+Data, Hardware), so no IPSW has them and no recipe can pin them. A recipe
+lists them in `unit`, apart from `inputs` and `outputs`:
+
+```json
+"unit": {
+  "inputs": {
+    "bbticket.der": {"volume": "Preboot", "active": true,
+                     "path": "usr/local/standalone/firmware/Baseband/Mav10/bbticket.der"},
+    "bbpv": {"volume": "Hardware",
+             "path": "FactoryData/System/Library/Caches/com.apple.factorydata/bbpv-*"}
+  },
+  "outputs": [
+    {"destination": "lib/firmware/apple/mav10/bbticket.der",
+     "steps": [{"step": "copy@1", "input": "bbticket.der"}]},
+    {"destination": "lib/firmware/apple/mav10/bbpv.mbn",
+     "steps": [{"step": "img4-payload@1", "input": "bbpv", "kind": "bbpv"},
+               {"step": "mav10-image@1", "magic": "50524f56", "load": "01190000"}]}
+  ]
+}
+```
+
+- An input names an APFS `volume` and a `path` in it. With `"active": true`
+  the path is below the directory the volume's `active` file names (Preboot
+  keeps one per installed iOS). The path's last part may hold one `*`, which
+  must match exactly one file (a name with a per-unit suffix).
+- An output has no hash. Its steps: `copy@1`; `img4-payload@1` (`kind`, four
+  letters), the payload of an IM4P of that type, bare or inside an IMG4;
+  `mav10-image@1` (`magic`, `load`, eight hex digits each), the data behind
+  the 40-byte header the Mav10 loader takes (ten little-endian words:
+  `magic, 3, 0, load, size, size, 0, 0, 0, 0`).
+
+Only an install makes them, from the phone itself: the installer reads the
+volumes over the install system's `Read` request
+([install-protocol.md](install-protocol.md#read)) before the plan changes
+anything, so a whole-disk install copies them before it erases iOS. It takes
+every file or none, adds them to the firmware it installs, and never caches,
+publishes or builds them without the phone. Where they can't be copied (an
+install system without `Read`, an install into a disk file, a phone without
+the files) the install goes on without them and its log says why; a driver
+or service that needs them then reads them from iOS itself, while iOS is
+there. A RAM boot never has them.
 
 ## How the CLI reads an IPSW
 

@@ -91,6 +91,26 @@ class FirmwareRecipes(unittest.TestCase):
                     self.assertIn('sha256', source)
         self.assertEqual(len(sections), 1)
 
+    def test_the_iphone_se_copies_its_own_modem_files_where_its_loader_reads_them(self):
+        # cellular-mav10 --fw-dir reads these names (its mav10_load_from_dir); the files are the
+        # phone's own, so the unit section copies them at install time and nothing pins them.
+        names = {'bbticket.der', 'efs1.bin', 'bbcl.mbn', 'bbpv.mbn', 'sbl1.mbn', 'tz.mbn', 'rpm.mbn', 'acdb.mbn',
+                 'mba.mbn', 'qdsp6sw.mbn', 'dsp3.mbn', 'apps.mbn', 'bbcfg.mbn'}
+        sections = []
+        for board in ('n69u', 'n69'):
+            with self.subTest(board=board):
+                recipe = json.loads((ROOT / 'devices' / board / 'firmware.json').read_text())
+                unit = recipe['unit']
+                sections.append(unit)
+                dests = [output['destination'] for output in unit['outputs']]
+                self.assertEqual({d.removeprefix('lib/firmware/apple/mav10/') for d in dests}, names)
+                self.assertTrue(all(d.startswith('lib/firmware/apple/mav10/') for d in dests))
+                self.assertFalse(any('sha256' in output or 'pending' in output for output in unit['outputs']))
+                self.assertFalse(set(dests) & {output['destination'] for output in recipe['outputs']})
+                self.assertTrue(all(input_['volume'] in ('Preboot', 'Baseband Data', 'Hardware')
+                                    for input_ in unit['inputs'].values()))
+        self.assertEqual(sections[0], sections[1])
+
     def test_every_recipe_matches_the_schema(self):
         try:
             import jsonschema
