@@ -408,42 +408,36 @@ check_bluetooth() {
 
 check_cellular() {
     section "Cellular"
-    modprobe -qb apple_hsic_baseband 2>/dev/null || true
-    modprobe -qb qcserial 2>/dev/null || true
-    modprobe -qb qmi_wwan 2>/dev/null || true
-    bb_dev=
-    for d in /sys/bus/platform/devices/*.hsic-baseband; do
-        [ -e "$d" ] && { bb_dev=$d; break; }
+    bb=
+    for d in /sys/bus/platform/devices/*; do
+        grep -qs 'apple,s8000-hsic-baseband' "$d/of_node/compatible" && { bb=$d; break; }
     done
-    if [ -z "$bb_dev" ]; then
-        result SKIP "no HSIC baseband device in device tree"
+    if [ -z "$bb" ]; then
+        result SKIP "no HSIC baseband in the device tree"
         return
     fi
+    modprobe -qb apple_hsic_baseband 2>/dev/null || true
     i=0
-    while [ ! -r "$bb_dev/status" ] && [ "$i" -lt 10 ]; do sleep 1; i=$((i + 1)); done
-    if [ ! -r "$bb_dev/status" ]; then
-        result FAIL "${bb_dev##*/} present but apple-hsic-baseband did not bind"
+    while [ ! -e "$bb/driver" ] && [ "$i" -lt 10 ]; do sleep 1; i=$((i + 1)); done
+    if [ ! -e "$bb/driver" ]; then
+        result FAIL "${bb##*/}: apple-hsic-baseband did not bind"
         return 1
     fi
+    # The modem shows up in Qualcomm's download mode (05c6:9008) and runs its own firmware
+    # (05c6:9011) only once a loader (cellular-mav10) sent it the phone's own files.
+    ids=
     i=0
-    while grep -q '^last_status=-11$' "$bb_dev/status" 2>/dev/null && [ "$i" -lt 15 ]; do
-        sleep 1
-        i=$((i + 1))
+    while [ -z "$ids" ] && [ "$i" -lt 15 ]; do
+        for u in /sys/bus/usb/devices/*; do
+            [ "$(cat "$u/idVendor" 2>/dev/null)" = 05c6 ] && ids="$ids $(cat "$u/idProduct" 2>/dev/null)"
+        done
+        [ -n "$ids" ] || { sleep 1; i=$((i + 1)); }
     done
-    sed 's/^/  /' "$bb_dev/status" | tee -a "$REPORT"
-    for u in /sys/bus/usb/devices/*; do
-        [ -r "$u/idVendor" ] || continue
-        vid=$(cat "$u/idVendor" 2>/dev/null)
-        pid=$(cat "$u/idProduct" 2>/dev/null)
-        prod=$(cat "$u/product" 2>/dev/null)
-        say "  usb ${u##*/}: ${vid}:${pid} ${prod}"
-    done
-    usb_id=$(sed -n 's/^usb_device=//p' "$bb_dev/status")
-    case "$usb_id" in
-        05c6:9008) result PASS "Qualcomm MDM9625M enumerated in Sahara PBL mode ($usb_id)" ;;
-        05c6:9011|05c6:9033) result PASS "Qualcomm MDM9625M enumerated in AMSS QMI mode ($usb_id)" ;;
-        0000:0000|"") result FAIL "HSIC baseband did not enumerate on EHCI1 ($usb_id)" ;;
-        *) result PASS "HSIC baseband enumerated USB device $usb_id" ;;
+    say "  modem on USB: ${ids:- none}"
+    case "$ids " in
+        *" 9011 "*) result PASS "Qualcomm MDM9625M runs its firmware (05c6:9011)" ;;
+        *" 9008 "*) result SKIP "the modem waits in download mode (05c6:9008) for its firmware, which this image has no loader for" ;;
+        *) result FAIL "the HSIC baseband did not enumerate on USB"; return 1 ;;
     esac
 }
 
