@@ -96,7 +96,11 @@ volumes over the install system's `Read` request
 ([install-protocol.md](install-protocol.md#read)) before the plan changes
 anything, so a whole-disk install copies them before it erases iOS. It takes
 every file or none, adds them to the firmware it installs, and never caches,
-publishes or builds them without the phone. Where they can't be copied (an
+publishes or builds them without the phone. They are installed root's alone
+(`0600`, in a `0700` directory of their own): they identify the phone. The
+computer keeps no copy (it holds no device's state), so a later install onto
+a phone whose iOS is gone has none to copy, and the system it installs has
+no cellular until iOS's files are back. Where they can't be copied (an
 install system without `Read`, an install into a disk file, a phone without
 the files) the install goes on without them and its log says why; a driver
 or service that needs them then reads them from iOS itself, while iOS is
