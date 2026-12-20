@@ -1,14 +1,18 @@
-# iPad mini (Global) (P107): identity from public sources
-# (tools/catalog/generate). No Orchard bring-up yet; see docs/device-bring-up.md.
+# iPad mini 1 Global (P107): identity, kernel and manual boot prerequisites.
+# The P105 plus the cellular parts: its 12H321 device tree adds /baseband, an HSIC
+# baseband port and uart4, and keeps everything the P105 kernel tree describes,
+# the flash controller included. Brought up by @infirms with a RAM boot
+# (OrchardLinux/orchard#812).
 schema = 1
 kind = "hardware.device"
 
 [device]
 profile = "p107"
-name = "iPad mini (Global)"
+name = "iPad mini 1 (Global)"
 apple_products = ["iPad2,7"]
 # Apple's page lists A1455 as the Wi-Fi + Cellular (MM) iPad mini: the multimode GSM/CDMA model.
 model_numbers = ["A1455"]
+dt_compatible = ["apple,p107ap"]
 
 [match.dfu]
 chip = 0x8942
@@ -17,3 +21,56 @@ board = 0x0e
 [boot]
 methods = ["ibss-m1n1"]
 entries = ["pico-checkm8", "kdfu"]
+
+[kernel]
+platform = "apple-armv7"  # arch/arm/configs/orchard_applearmv7_defconfig in OrchardLinux/linux
+dtb = "s5l8942x-p107"     # arch/arm/boot/dts/apple/<dtb>.dtb (linux#436): the P105 tree with the P107's identity
+
+[firmware]
+# The P105's recipe read from this board's own 12H321 IPSW, with the build's
+# published system-image and kernel keys (firmware.json "keys"). Touch
+# (P107.mtprops), Wi-Fi, Bluetooth and gl-event.pds come out byte-identical to
+# the P105's; the SGX543 firmware is the P105's relocated by 0x6000 in this
+# board's kernelcache.
+recipe = "firmware.json"
+
+[support]
+status = "supported"
+tested_by = ["infirms"]
+# RAM boot of minimal-boot, issue #812 (infirms, 2026-12-13), on the P105 tree with
+# the P107's identity: the kernel log on the iPad's screen and a shell over USB serial.
+
+# States: working, untested, missing, none (features.toml).
+# The P105's drivers cover this board (same SoC, PMU, touch, Wi-Fi, flash); what
+# the RAM boot did not show stays untested.
+[features]
+display = "working" # 2026-12-13: the kernel log on iBoot's framebuffer (issue #812)
+screen_off = "untested"
+backlight = "untested"
+gpu_desktop = "untested" # apple-sgx (enabled in the shared s5l8942x.dtsi) with this board's 12H321 sgx543.fw and sgx543-p107/gl-event.pds, as on the K93a and P105 (same S5L8942X, 1024x768), where the desktop runs on the GPU; awaiting live verification on a cellular unit
+touch = "untested" # P107.mtprops from its IPSW, the same bytes as the P105's
+buttons = "untested"
+accelerometer = "untested"
+gyroscope = "missing"
+light_sensor = "missing"
+touch_id = "none"
+storage_read = "working" # 16 GB SanDisk (1056 blocks a die), iOS 8.4.1: the SFTL and LwVM read the disk and the installed system's root (infirms, lockekk, linux#333, 2026-12-15 to 2026-12-18)
+storage_write = "working" # the shared SFTL writer (linux#333): Omarchy A installed to the flash and booted from it (infirms, 2026-12-15); on a unit whose VFL header counts 1047 superblocks, writes, clean reboots to iOS and three power cuts during writes lost no synced file, and iOS booted each time (lockekk, 2026-12-18)
+wifi = "untested" # BCM4334 firmware from its IPSW, the same bytes as the P105's
+bluetooth_input = "untested" # BCM4334B0 patchram from its IPSW, the same bytes as the P105's
+smart_connector = "none"
+bluetooth_audio = "untested" # BCM4334B0 patchram from its IPSW, the same bytes as the P105's
+cellular = "missing" # baseband (baseband,n41) on HSIC in the ADT, left unclaimed
+battery = "untested"
+charging = "untested"
+charging_control = "untested"
+suspend = "untested"
+resume = "untested"
+usb_serial = "working" # 2026-12-13: a shell over USB serial (issue #812)
+usb_network = "untested"
+usb_host = "missing"
+audio_output = "untested"
+audio_input = "missing"
+vibration = "none"
+camera = "missing"
+video_decode_hevc = "missing"

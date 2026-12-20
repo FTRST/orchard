@@ -43,6 +43,23 @@ class Catalog(unittest.TestCase):
                     self.assertEqual(described['kernel']['platform'],
                                      CHIPS[described['match']['dfu']['chip']].get('platform'))
 
+    def test_a_chip_name_is_another_name_of_the_same_chip(self):
+        """chip_name is only for a chip Apple sells under two names: same generation, not the chip's own name."""
+        for path in DESCRIPTORS:
+            described = tomllib.loads(path.read_text())
+            if 'chip_name' in described['device']:
+                with self.subTest(board=path.parent.name):
+                    chip = CHIPS[described['match']['dfu']['chip']]
+                    self.assertNotEqual(described['device']['chip_name'], chip['name'])
+                    generation = re.match(r'A\d+', chip['name'])[0]
+                    self.assertRegex(described['device']['chip_name'], rf'^{generation}[A-Z]$')
+
+    def test_the_a12z_ipad_pros_say_a12z(self):
+        for board in ('j417', 'j418', 'j420', 'j421'):
+            with self.subTest(board=board):
+                described = tomllib.loads((ROOT / 'devices' / board / 'device.toml').read_text())
+                self.assertEqual(described['device']['chip_name'], 'A12Z')
+
     def test_a_chip_names_a_platform_that_exists(self):
         for chip in CHIPS.values():
             if 'platform' in chip:
@@ -165,6 +182,67 @@ class Catalog(unittest.TestCase):
         for path in sorted(ROOT.glob('devices/*/screen.json')):
             with self.subTest(board=path.parent.name):
                 screen.validate(json.loads(path.read_text()))
+
+    # The scale each panel was tested at on the devices: Omarchy A's table, omarchy-panel-scale at
+    # OrchardLinux/omarchy-a@5b736898085f (before omarchy-a#484), by the panel's pixels upright.
+    TESTED_SCALES = {
+        '768x1024': 1,
+        '1536x2048': 2, '1620x2160': 2, '1668x2224': 2, '1668x2388': 2, '2048x2732': 2, '1640x2360': 2,
+        '1488x2266': 2, '1668x2420': 2, '2064x2752': 2,
+        '640x960': 2, '640x1136': 2, '750x1334': 2, '828x1792': 2,
+        '1080x1920': 2.5,
+        '1125x2436': 3, '1242x2688': 3, '1080x2340': 3, '1170x2532': 3, '1284x2778': 3, '1179x2556': 3,
+        '1290x2796': 3, '1206x2622': 3, '1320x2868': 3,
+    }
+
+    def test_every_board_with_a_display_has_its_screen(self):
+        # Without screen.json a board gets no scale anywhere (console font, desktop scale). Only
+        # an Apple TV has no display of its own.
+        for board in sorted(path.name for path in (ROOT / 'devices').iterdir() if path.is_dir()):
+            with self.subTest(board=board):
+                products = tomllib.loads((ROOT / 'devices' / board / 'device.toml').read_text())['device']['apple_products']
+                television = all(product.startswith('AppleTV') for product in products)
+                self.assertNotEqual((ROOT / 'devices' / board / 'screen.json').is_file(), television)
+
+    def test_every_booting_boards_screen_reaches_the_platform_layer(self):
+        # The platform layer files a screen under the board's dt_compatible: a board with a
+        # kernel and no compatible would boot without its scale. Boards without a [kernel]
+        # table (the 2018 iPad Pros, iPad 2 variants, ...) have no device tree in orchard's
+        # kernel yet, so nothing boots that could read their entry.
+        for path in sorted(ROOT.glob('devices/*/screen.json')):
+            described = tomllib.loads((path.parent / 'device.toml').read_text())
+            if 'kernel' not in described:
+                continue
+            with self.subTest(board=path.parent.name):
+                self.assertTrue(described['device'].get('dt_compatible'))
+
+    def test_a_panel_tested_on_devices_keeps_its_tested_scale(self):
+        covered = 0
+        for path in sorted(ROOT.glob('devices/*/screen.json')):
+            screen = json.loads(path.read_text())
+            if 'width' not in screen:
+                self.assertNotIn('table', screen['source']['scale'], path.parent.name)
+                continue
+            tested = self.TESTED_SCALES.get('x'.join(map(str, sorted((screen['width'], screen['height'])))))
+            with self.subTest(board=path.parent.name):
+                if tested is None:
+                    self.assertNotIn('table', screen['source']['scale'])
+                    continue
+                covered += 1
+                self.assertEqual(screen['scale'], tested)
+                self.assertIn('panel table', screen['source']['scale'])
+        self.assertGreaterEqual(covered, 70)
+        # The Plus phones: tested at 2.5, Apple's artwork at 3, the real ratio 2.6087.
+        plus = json.loads((ROOT / 'devices/d21/screen.json').read_text())
+        self.assertEqual((plus['scale'], plus['artwork_scale'], plus['pixels_per_point']), (2.5, 3, 2.6087))
+
+    def test_the_32_bit_screens_take_their_scale_from_apples_boot_logo(self):
+        # The iPad 3's device tree is encrypted: its IPSW's applelogo@2x~ipad gives 2x.
+        j2a = json.loads((ROOT / 'devices/j2a/screen.json').read_text())
+        self.assertEqual(j2a['scale'], 2)
+        self.assertTrue(j2a['source']['artwork'].endswith('applelogo@2x~ipad.s5l8945x.img3'))
+        # The iPad 2: applelogo without @2x, a 1x screen.
+        self.assertEqual(json.loads((ROOT / 'devices/k93/screen.json').read_text())['scale'], 1)
 
     def test_a_screen_belongs_to_its_board(self):
         screens = sorted(ROOT.glob('devices/*/screen.json'))
@@ -318,6 +396,34 @@ class KernelReport(unittest.TestCase):
     def test_a_disabled_node_does_not(self):
         self.assertEqual(self.bound({'compatible': b'apple,j71b-touchscreen\0', 'status': b'disabled\0'}), [])
 
+    def test_hevc_needs_a_decoder_even_on_a_board_that_records_hevc(self):
+        catalog = tool()
+        wanted = tomllib.loads(catalog.FEATURE_DRIVERS.read_text())
+        drivers = {'apple,t8015-ave': 'apple_ave', 'apple,t8015-avd': 'apple_avd',
+                   'apple,t8010-vxd': 'apple_vxd'}
+        encoder = {'compatible': b'apple,t8015-ave\0'}
+        decoder = {'compatible': b'apple,t8015-avd\0'}
+
+        def decodes(*nodes):
+            return 'video_decode_hevc' in catalog.bound_features(flat_tree(*nodes), drivers, wanted)
+
+        self.assertFalse(decodes(encoder))
+        self.assertFalse(decodes(encoder, dict(decoder, status=b'disabled\0')))
+        self.assertTrue(decodes(encoder, decoder))
+        self.assertTrue(decodes({'compatible': b'apple,t8010-vxd\0'}))
+
+    def test_only_hevc_capable_vxd_variants_count(self):
+        catalog = tool()
+        wanted = tomllib.loads(catalog.FEATURE_DRIVERS.read_text())
+        for soc, expected in [('s5l8960x', False), ('t7000', False), ('s8000', True),
+                              ('s8001', True), ('t8010', True), ('t8011', True)]:
+            with self.subTest(soc=soc):
+                name = f'apple,{soc}-vxd'
+                names = [name, 'apple,t8010-vxd'] if soc == 't8011' else [name]
+                tree = flat_tree({'compatible': ('\0'.join(names) + '\0').encode()})
+                features = catalog.bound_features(tree, {names[-1]: 'apple_vxd'}, wanted)
+                self.assertEqual('video_decode_hevc' in features, expected)
+
     def test_a_pcie_controller_is_storage_only_with_its_nvme_memory(self):
         self.assertEqual(self.bound({'compatible': b'apple,t8010-pcie\0'}), [])
         self.assertEqual(self.bound({'compatible': b'apple,t8010-pcie\0', 'apple,nvme-hmb': b'\0\0\0\x32'}),
@@ -394,6 +500,18 @@ class Glance(unittest.TestCase):
         self.assertEqual(generate.combined(['untested', 'missing']), 'missing')
         self.assertEqual(generate.chip_label({'name': 'A10'}), 'A10')
         self.assertEqual(generate.chip_label({'name': 'A9', 'foundry': 'TSMC'}), 'A9, TSMC')
+        self.assertEqual(generate.chip_label({'name': 'A12X'}, {'device': {'chip_name': 'A12Z'}}), 'A12Z')
+        self.assertEqual(generate.chip_label({'name': 'A12X'}, {'device': {}}), 'A12X')
+
+    def test_a_board_shows_the_chip_name_apple_sells_it_under(self):
+        _, rows = self.table()
+        cells = {tuple(cell.strip() for cell in row.strip('|').split('|')[:2]) for row in rows}
+        self.assertIn(('iPad Pro 4 (11-inch, Wi-Fi)', 'A12Z'), cells)
+        matrix = tool().render()
+        self.assertIn('| A12X / A12Z | T8027 |', matrix)
+        self.assertIn('| A12X | iPad Pro 3 (11-inch, Wi-Fi) | `j317` |', matrix)
+        self.assertIn('| A12Z | iPad Pro 4 (11-inch, Wi-Fi) | `j417` |', matrix)
+        self.assertIn('- **Chip:** A12Z (T8027)', tool().render_pages()['j417.md'])
 
     def test_features_no_board_has_are_named_from_the_data(self):
         section, _ = self.table()
@@ -578,10 +696,13 @@ class InferredInstall(unittest.TestCase):
                                   'j105a', 'j120', 'j121', 'j127', 'j128', 'j171', 'j172', 'j207', 'j208', 'j71', 'j71b', 'j71s', 'j71t', 'j72', 'j72b', 'j72s',
                                   'j72t', 'j73', 'j81', 'j82', 'j85', 'j85m', 'j86', 'j86m', 'j87', 'j87m',
                                   'j42d', 'j96', 'j97', 'j98a', 'j99a', 'n102', 'n112', 'n51', 'n53', 'n56', 'n61', 'n66', 'n66m', 'n69', 'n69u', 'n71', 'n71m',
-                                  # prepared by usbliter8 (A12, A13) or a Pico checkm8 stick or kDFU (A5)
+                                  # prepared by usbliter8 (A12, A12Z, A13) or a Pico checkm8 stick or kDFU (A5)
                                   'd321', 'd331', 'd331p', 'j171a', 'j172a', 'j210', 'j211', 'j217', 'j218', 'n841',
                                   'd421', 'd431', 'd79', 'j181', 'j182', 'n104',
-                                  'p105'})
+                                  'j417', 'j418', 'j420', 'j421',
+                                  'n94', 'p105', 'p107',
+                                  # the shared SFTL writer (linux#333): A5X and A6/A6X boards
+                                  'j1', 'j2a', 'n42', 'p101', 'p102', 'p103'})
 
     def test_each_requirement_blocks(self):
         from orchard import hardware

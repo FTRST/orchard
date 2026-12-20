@@ -35,37 +35,38 @@ status = "supported"
 tested_by = ["tlconde"] # orchard#711: RAM boot by recovery-autogo with Omarchy A as root over a USB network block device (2026-12-08)
 
 # States: working, untested, missing, none (features.toml).
-# Results of 2026-12-08 on one unit: orchard's published apple-armv7 kernel and
-# s5l8940x-k93.dtb (nightly-20261208-82f37cb6c114), unchanged, with Omarchy A
-# (armv7h, systemd) as root over a USB network block device. The firmware was
-# copied by hand from the 12H321 restore image, as Project Cascadia's
-# tools/k93-firmware.sh extracts it.
+# Results of 2026-12-08 through 2026-12-11 on one unit: orchard's published
+# apple-armv7 kernel and s5l8940x-k93.dtb (updated through linux#330 /
+# dev-20261209.1039) with Omarchy A (armv7h, systemd) over a USB network block
+# device.
 [features]
 display = "working" # 1024x768; Omarchy A (labwc, Quickshell) on the apple-sgx output.
-screen_off = "untested"
-backlight = "working" # PMU WLED, brightness 0..2047.
-gpu_desktop = "working" # apple-sgx with 12H321 sgx543.fw and gl-event.pds: omarchy-gpu-probe passed (renderer PowerVR SGX543MP2), labwc and Quickshell drew through GLES2, and apple-sgx counted 3,497 direct-scanout flips with no copies.
-touch = "working" # Only with Project Cascadia's userspace z2-boot, which Orchard doesn't ship: it loaded K93.mtprops through the driver's /dev/hx-touch before the session started; touch then drove the desktop and the on-screen keyboard. With Orchard's own boot, touch does not start yet. labwc must map touch to the apple-sgx output, not simpledrm's.
-buttons = "working" # Home raised its GPIO interrupt and ran omarchy-home-button; volume up and down worked (owner report); the side switch reports its position.
-accelerometer = "working" # LIS331DLH; rotation was right only after a manual fix: ACCEL_MOUNT_MATRIX -I set by a hand-written udev rule. With the tree's matrix (the identity) the screen is upside down.
-gyroscope = "untested"
-light_sensor = "untested"
+screen_off = "working" # 2026-12-13: visually verified screen and WLED backlight going dark and restoring cleanly across live s2idle sleep/wake (`linux#415`) as well as direct `bl_power=4` -> D1946 reg `0xd2` (`0x3f -> 0x00 -> 0x3f`).
+backlight = "working" # PMU WLED, brightness 0..2047; the Omarchy A brightness slider works.
+gpu_desktop = "working" # apple-sgx with 12H321 sgx543.fw and gl-event.pds: omarchy-gpu-probe passed (renderer PowerVR SGX543MP2), labwc and Quickshell drew through GLES2, and apple-sgx counted 3,497 direct-scanout flips with no copies. Sandboxed bwrap clients also keep PowerVR SGX543MP2 without /sys/firmware/devicetree (mesa#152, verified live on K93AP with unshimmed bwrap --tmpfs /sys/firmware).
+touch = "working" # 2026-12-10: in-kernel apple,k93-z2-multitouch (linux#330) loads K93.mtprops directly without z2-boot ("touch controller ready", input4/event3) and Omarchy A maps touch to the apple-sgx output (omarchy-a#387).
+buttons = "working" # All 5 physical GPIO IRQs wired (Home, Hold, Volume Up, Volume Down, Side Switch). Smart Cover Hall switch (<&pmu 14>) reads as gpiochip1 line 14 INPUT (no DT node yet).
+accelerometer = "working" # 2026-12-10: LIS331DLH with linux#330 -I mount matrix in s5l8940x-k93.dts drives Omarchy A auto-rotation directly without a udev rule.
+gyroscope = "working" # 2026-12-10: ST L3G4200D (st_gyro_i2c, iio:device3) read live angular-velocity values (x=-128, y=-896, z=-818) with mount matrix 0,-1,0; 1,0,0; 0,0,1.
+light_sensor = "working" # 2026-12-11: TAOS TSL2581 (i2c2@0x39, tsl2583) drove iio-sensor-proxy / arch-ipad-auto-brightness (`lux=35 -> 47.1%`) with `111x/400 ms` tuning behind K93's black bezel glass; runtime-PM integration wait merged in `linux#307` and K93 `min_pct = 3.0` profile merged in `omarchy-a#463`.
 touch_id = "none"
-storage_read = "missing" # Not tried. K93's flash is raw MLC NAND behind H2FMI with BCH, not PPN: the P105 SFTL reader and the PPN driver must never be pointed at it (s5l8940x-k93.dts). Internal storage needs a raw-NAND driver.
+storage_read = "missing" # K93's flash is raw MLC NAND behind H2FMI with BCH-30, not PPN: the P105 SFTL reader and PPN driver must never be pointed at it (s5l8940x-k93.dts). K93 H2FMI support on apple-sftl is tracked in `linux#428` (depends on `linux#333`).
 storage_write = "missing"
-wifi = "working" # BCM4329 on SDIO (brcmfmac) with 12H321 second.bin and second.txt; joined WPA2 from Omarchy A's settings, DHCP, HTTPS pages in Omaweb. Only after a macaddr= line was added to the NVRAM by hand: without it the firmware never brings wl up, and Orchard doesn't add it yet.
-bluetooth_input = "untested"
-bluetooth_audio = "untested"
+wifi = "working" # BCM4329 on SDIO (brcmfmac) with orchard#727 firmware recipe (second.bin + second.txt with placeholder macaddr=); joined WPA2 from Omarchy A's settings, DHCP, HTTPS.
+bluetooth_input = "untested" # 2026-12-10: BCM4329C0.hcd (build 0221) loads over hci_uart/btbcm, controller powers up, scans nearby Classic BR/EDR devices, and paired/bonded with a MacBook Pro via SSP. BCM4329 is Classic BR/EDR-only (no BLE in silicon); active HID keyboard typing not yet tested.
+smart_connector = "none"
+bluetooth_audio = "untested" # 2026-12-10: BCM4329C0.hcd build 0221 up and PipeWire A2DP/HFP endpoints registered; active Bluetooth audio playback not yet tested.
 cellular = "none"
-battery = "working" # Capacity, voltage, current and status.
-charging = "working" # From a Mac USB port: +190 to +451 mA at backlight 1000 of 2047; at full backlight the battery drained (-22 mA).
+battery = "working" # Capacity, voltage, current, temperature, cycle count and status (bq27540 over HDQ); reached 100% Full on USB.
+charging = "working" # From a Mac USB port: +190 to +451 mA at backlight 1000 of 2047 (D1946 reg 0x3d = 0x48 = 975 mA cap); drained (-22 mA) at full backlight.
 charging_control = "untested"
-suspend = "untested"
-resume = "untested"
+suspend = "working" # 2026-12-13: full `s2idle` (`echo freeze > /sys/power/state`, `S2IDLE_RC=0`) verified live on K93AP with `linux#415` (screen/WLED off, `apple-sgx` idle `7-8 us` / resume `7 us`, `apple-z2` touch wake `301-336 ms`, `sdhci-apple-s5l`/`brcmfmac` Wi-Fi auto-reconnect, PipeWire audio and `apple-h4isp` intact, physical Home/Power wake).
+resume = "working" # Verified live together with `suspend` on `linux#415` (2026-12-13).
 usb_serial = "working" # dwc2 gadget, ttyGS0 console.
-usb_network = "working" # CDC NCM on the same gadget: SSH and the network block device root.
+usb_network = "working" # CDC NCM on the same gadget: SSH and the network block device root (7.7 MB/s direct read, 0 rx_submit drops).
 usb_host = "missing"
-audio_output = "untested" # PipeWire started; playback not checked.
-audio_input = "untested"
-camera = "working" # apple-h4isp with 12H321 h4isp-firmware.bin: the camera app showed the live picture. The first open takes a few seconds (the ISP loads its firmware), and the picture is upside down in portrait.
+audio_output = "working" # 2026-12-10: CS42L63 on I2S0 (card 0 iPad2); built-in speaker played through PipeWire (acoustic tone loopback rms 70.72 -> 170.16) using the K93 ALSA UCM2 profile merged in `orchard#817` (3.5 mm headphone jack switching not yet tested).
+audio_input = "working" # 2026-12-10: CS42L63 internal microphone recorded through ALSA and PipeWire (48 kHz stereo, speaker-to-mic acoustic loopback) using the K93 ALSA UCM2 profile merged in `orchard#817` (TRRS headset mic not yet tested).
+vibration = "none"
+camera = "working" # 2026-12-11: apple-h4isp rear (/dev/video0, YUYV 1280x720/1280x800/640x360) and front (/dev/video1, YUYV 640x480) stream with zero ISP errors using 12H321 h4isp-firmware.bin + h4isp-setfile-9726.bin and h4isp-setfile-7739.bin; upright Photo/Square/H.264+AAC Video verified with `rotation = <180>` (`linux#415`).
 video_decode_hevc = "missing"

@@ -90,17 +90,23 @@ boards have not run it yet. The Pico entry has not run with m1n1 yet.
   Nothing of iOS is resized or touched, so the free space has to be there
   already (tools `docs/install.md`).
 - **Scattered partitions.** iOS can spread a partition over several separate
-  runs of flash. The kernel registers those partitions too, with their
-  PARTUUID, so `root=PARTUUID=` works as on every board, with no workaround
-  in the initrd (OrchardLinux/linux#89). They sit on a second, read-only
-  disk, `applesftlNlwvm`, as `applesftlNlwvmP`. This has not been booted on
-  a device yet.
-- **Writable today:** the 64 GB iPad mini 1. Writes, garbage collection and
-  later iOS boots were all checked on it
-  ([qualification](../bring-up/p105-sftl-device-qualification.md)). The 16 GB
-  iPad mini 1 is read-only, because SFTL does not model its writer yet. Its
-  reader accepts iOS 9's records, so it no longer refuses the disk after iOS
-  has written to it (OrchardLinux/linux#87; 6 of 6 cold boots read it).
+  runs of flash: iOS 8 and 9 take space no partition holds back into Data,
+  and a partition made later comes out in pieces. The kernel registers those
+  partitions too, with their PARTUUID, so `root=PARTUUID=` works as on every
+  board, with no workaround in the initrd (OrchardLinux/linux#89). They sit
+  on a second disk, `applesftlNlwvm`, as `applesftlNlwvmP`. With the writer
+  (OrchardLinux/linux#333) a Linux one is writable there, through the same
+  fence as the main disk: a write lands only in its own chunks. The
+  installer takes a scattered Linux partition as the root and splits the
+  boot partition off a run of it that lies in one piece, which m1n1 reads.
+- **Writable today** (the shared writer, OrchardLinux/linux#333): the
+  64 GB iPad mini 1, the 16 GB iPad mini 1 with the SanDisk package (P105
+  and P107) and the iPhone 5. Writes, reclamation, clean and forced reboots
+  and later iOS boots were checked on each, and Omarchy A installed to the
+  flash and booted from it. The writer also covers the 64 GB iPad 3 (8 KiB
+  pages) and the 64 GB iPad 4 (the iPad mini 1's package), not yet run on a
+  device. Other layouts read only, the 16 GB Hynix package among them: the
+  kernel says `read-only` at boot.
   `devices/<board>/device.toml` (`storage_read`, `storage_write`) has the
   state of each board.
 

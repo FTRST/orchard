@@ -144,7 +144,7 @@ def choose_build(firmwares, chip, recipe_build):
     return firmwares[0], 'newest'
 
 
-def read_firmware(firmware, model, selected_by, loaded=(), kept=None):
+def read_firmware(firmware, model, selected_by, loaded=(), kept=None, keyed=()):
     """One boot.json firmware entry, and the board's identity from the BuildManifest.
 
     `loaded` names the components iBoot is given as firmware; each must be one
@@ -164,7 +164,7 @@ def read_firmware(firmware, model, selected_by, loaded=(), kept=None):
     inputs = {'BuildManifest.plist': {'ipsw': {'zip': 'BuildManifest.plist'},
                                       'sha256': hashlib.sha256(document).hexdigest()}}
     names = set(archive.namelist())
-    for role in INPUTS + tuple(loaded):
+    for role in dict.fromkeys((*INPUTS, *loaded, *keyed)):
         if role in kept:
             inputs[role] = kept[role]
             continue
@@ -252,8 +252,16 @@ def generate(item, known, trees, tree):
     recipe_build = json.loads(recipe.read_text())['ipsw']['build'] if recipe.is_file() else None
     public, rule = choose_build(firmwares, chip, recipe_build)
     existing = json.loads((path / 'boot.json').read_text()) if (path / 'boot.json').is_file() else {}
-    entry, chip_id, board_id = read_firmware(public, model, rule, loaded_by_iboot(existing, public['buildid']),
-                                             restore_inputs(existing, public['buildid']))
+    before = {old['ipsw']['build']: old for old in existing.get('firmware', [])}
+
+    def read(build, selected_by):
+        previous = before.get(build['buildid'], {})
+        keyed = [role for role, value in previous.get('inputs', {}).items()
+                 if value['ipsw'].get('zip') in previous.get('keys', {})]
+        return read_firmware(build, model, selected_by, loaded_by_iboot(existing, build['buildid']),
+                             restore_inputs(existing, build['buildid']), keyed)
+
+    entry, chip_id, board_id = read(public, rule)
     if (chip_id, board_id) != (board['cpid'], board['bdid']):
         raise ValueError(f'{profile}: BuildManifest says {chip_id:#x}/{board_id:#x}, '
                          f'api.ipsw.me {board["cpid"]:#x}/{board["bdid"]:#x}')
@@ -262,10 +270,8 @@ def generate(item, known, trees, tree):
     pins = {method['build'] for method in methods.values() if 'build' in method} - {public['buildid']}
     for build in sorted(pins):
         pinned = next(firmware for firmware in firmwares if firmware['buildid'] == build)
-        entries.append(read_firmware(pinned, model, 'method', loaded_by_iboot(existing, build),
-                                     restore_inputs(existing, build))[0])
+        entries.append(read(pinned, 'method')[0])
     # Public firmware keys come from people, and stay with their firmware.
-    before = {old['ipsw']['build']: old for old in existing.get('firmware', [])}
     for current in entries:
         if keys := public_keys(before.get(current['ipsw']['build'], {}), current):
             current['keys'] = keys
@@ -431,6 +437,7 @@ def bound_features(tree, drivers, wanted):
         driver = next((drivers[name] for name in names if name in drivers), None)
         if driver:
             bound.update({driver} | {f'{driver}:{key}' for key in node})
+            bound.update(f'{driver}:compatible:{name}' for name in names)
     return sorted(feature for feature, options in wanted.items() if bound & set(options))
 
 
@@ -494,9 +501,23 @@ def cell(value):
     return value if value else '–'
 
 
-def chip_label(chip):
+def chip_name(chip, device=None):
+    """The chip's marketing name on a board: the board's own chip_name where Apple sells one chip under two
+    names (the T8027 is the A12X of the iPad Pro 3 and the A12Z of the iPad Pro 4), else the chip's."""
+    return (device or {}).get('device', {}).get('chip_name', chip['name'])
+
+
+def chip_label(chip, device=None):
     """The chip as people know it: its marketing name, and the foundry where Apple used several."""
-    return f'{chip["name"]}, {chip["foundry"]}' if 'foundry' in chip else chip['name']
+    name = chip_name(chip, device)
+    return f'{name}, {chip["foundry"]}' if 'foundry' in chip else name
+
+
+def chip_names(chip, devices):
+    """Every marketing name of a chip across its boards, the chip's own first: A12X / A12Z."""
+    names = [chip['name']]
+    names += sorted({chip_name(chip, device) for device in devices} - {chip['name']})
+    return ' / '.join(names)
 
 
 SYMBOLS = {'working': '✅', 'untested': '🤔', 'missing': '❌', 'none': '–'}
@@ -538,7 +559,7 @@ def render_glance(rows, order, labels, known):
     for soc in rows:
         chip = next(chip for chip in known.values() if chip['soc'] == soc)
         boards += [((_chip_order(chip)[:2], device['device'].get('short_name', device['device']['name']),
-                     chip_label(chip)), chip, device)
+                     chip_label(chip, device)), chip, device)
                    for profile, device in rows[soc] if can_install(profile, device)]
     for (_, name, _), chip, device in sorted(boards, key=lambda board: board[0]):
         foundries |= 'foundry' in chip
@@ -547,7 +568,7 @@ def render_glance(rows, order, labels, known):
         installs = SYMBOLS[features['storage_write']]
         tested = ', '.join(f'[{handle}](https://github.com/{handle})'
                        for handle in device.get('support', {}).get('tested_by', [])) or '–'
-        lines.append(f'| [{name}](devices/{device["device"]["profile"]}.md) | {chip_label(chip)} | {installs} | '
+        lines.append(f'| [{name}](devices/{device["device"]["profile"]}.md) | {chip_label(chip, device)} | {installs} | '
                      + ' | '.join(cells) + f' | {tested} |')
     boards = [device['features'] for _, device in sum(rows.values(), []) if 'features' in device]
     nowhere = [in_a_sentence(label) for name, label in labels.items()
@@ -595,7 +616,7 @@ def render():
         building = sum('kernel' in device for _, device in boards)
         trees = sum(bool(device.get('kernel', device.get('catalog', {})).get('dtb')) for _, device in boards)
         stages = ' + '.join(chip.get('stages', [])) or '–'
-        lines.append(f'| {chip["name"]} | {soc.upper()} | `{chip["cpid"]:#06x}` | {cell(chip.get("core"))} | '
+        lines.append(f'| {chip_names(chip, [device for _, device in boards])} | {soc.upper()} | `{chip["cpid"]:#06x}` | {cell(chip.get("core"))} | '
                      f'{chip.get("page_size", "–")} | {cell(chip.get("platform"))} | {stages} | {gpu_milestone(chip)} | {len(boards)} | '
                      f'{building} | {trees} |')
     lines += ['', '## Boards', '',
@@ -609,7 +630,7 @@ def render():
             build = boot['firmware'][0]['ipsw']['build'] if boot else '–'
             dtb = device.get('kernel', device.get('catalog', {})).get('dtb')
             methods = ', '.join(device.get('boot', {}).get('methods', [])) or '–'
-            lines.append(f'| {chip_label(chip)} | {device["device"]["name"]} | `{profile}` | '
+            lines.append(f'| {chip_label(chip, device)} | {device["device"]["name"]} | `{profile}` | '
                          f'{", ".join(device["device"]["apple_products"])} | {status_of(device)} | '
                          f'{"yes" if can_install(profile, device) else "–"} | {methods} | '
                          f'{"yes" if (path / "firmware.json").is_file() else "–"} | {"yes" if dtb else "–"} | {build} |')
@@ -665,7 +686,7 @@ def render_page(profile, device, text, chip, labels, report, wanted):
     lines = [f'# {name}', '',
              f'Generated by `tools/catalog/generate matrix` from `devices/{profile}/device.toml`; do not edit by hand. '
              'All devices: [compatibility](../compatibility.md#does-my-device-work).', '',
-             f'- **Chip:** {chip_label(chip)} ({chip["soc"].upper()})',
+             f'- **Chip:** {chip_label(chip, device)} ({chip["soc"].upper()})',
              f'- **Board:** `{profile}` ({device["device"]["name"]})',
              f'- **Products:** {products}',
              f'- **Model numbers:** {", ".join(device["device"].get("model_numbers", [])) or "–"}',
@@ -810,9 +831,12 @@ def publish(output, commit):
 
 # ------------------------------------------------------------------ screens
 #
-# A board's screen shape, from Apple: the corner radius its own device tree
-# gives (/product display-corner-radius, physical pixels and the artwork
-# scale), and the outline of the lit area (rounded corners, a notch) from the
+# A board's screen, from Apple: its scale (/product artwork-scale-factor, or the
+# @Nx of the boot logo its IPSW holds where the device tree is encrypted or older), the
+# corner radius its own device tree gives (/product display-corner-radius,
+# points), the panel's pixels from Xcode's simulator profile of the model (or
+# of its screen class, the device tree's artwork idiom and subtype), with the
+# real pixels per point where the drawing is shrunk to the panel, and the outline of the lit area (rounded corners, a notch) from the
 # framebuffer mask Xcode's simulator profile keeps under the framebuffer
 # identifier that same device tree names. devices/<board>/screen.json holds
 # them; the platform layer gathers its boards' into usr/lib/orchard/screens.json
@@ -985,27 +1009,140 @@ def simulator_mask(identifier, product):
     return None
 
 
-def board_screen(board):
-    """screen.json of one board, from its device tree in its boot.json firmware."""
+def img3_payload(data, key, iv):
+    """The decrypted DATA of an IMG3 (a device tree's is the plain flattened tree)."""
+    sys.path.insert(0, str(ROOT / 'src'))
+    from orchard.apple.aes import Aes
+    at = 20
+    while at + 12 <= len(data):
+        tag, size, length = struct.unpack_from('<4sII', data, at)
+        if tag == b'ATAD':
+            body = data[at + 12:at + 12 + length]
+            whole = len(body) // 16 * 16  # a last partial block is stored in the clear
+            return Aes(key).decrypt_cbc(body[:whole], iv) + body[whole:]
+        at += size
+    raise ValueError('IMG3 has no DATA tag')
+
+
+def simulator_screens():
+    """[(profile name, model identifiers, idiom, artwork subtype, scale, drawn (w, h), panel (w, h))]
+    of every Xcode simulator profile with a built-in screen. The drawn size is the
+    primary display's (points times scale); the panel's is ScreenDimensionsCapability's
+    physical pixels where the profile gives them (smaller on the Plus phones, which
+    shrink their 3x drawing to the panel), else the drawn size."""
+    found = []
+    for directory in SIMULATOR_PROFILES:
+        for path in sorted(directory.glob('*.simdevicetype/Contents/Resources/capabilities.plist')):
+            capabilities = plistlib.loads(path.read_bytes()).get('capabilities', {})
+            primary = next((d for d in capabilities.get('displays', [])
+                            if d.get('deviceName') == 'primary' and d.get('displayType') == 'integrated'), None)
+            if primary is None:
+                continue  # no screen of its own (Apple TV)
+            profile = plistlib.loads(path.with_name('profile.plist').read_bytes())
+            models = {profile.get('modelIdentifier'), *profile.get('representedModelIdentifiers', [])}
+            traits = capabilities.get('ArtworkTraits', {})
+            drawn = (int(primary['width']), int(primary['height']))
+            dimensions = capabilities.get('ScreenDimensionsCapability', {})
+            panel = (int(dimensions['main-screen-width']), int(dimensions['main-screen-height'])) \
+                if 'main-screen-width' in dimensions and 'main-screen-height' in dimensions else drawn
+            found.append((path.parents[2].name.removesuffix('.simdevicetype'), models,
+                          traits.get('ArtworkDeviceIdiom'), traits.get('ArtworkDeviceSubType'),
+                          primary.get('scale'), drawn, panel))
+    return found
+
+
+def simulator_screen(product, idiom, subtype, scale, profiles):
+    """(profile, drawn, panel) of a board's screen: the simulator profile of its model, else
+    those of its screen class (Apple's artwork idiom and subtype, nonzero, and scale) when they
+    all give one size. None when Xcode has neither."""
+    same = [entry for entry in profiles if product in entry[1]]
+    if not same and subtype:
+        same = [entry for entry in profiles if (entry[2], entry[3], entry[4]) == (idiom, subtype, scale)]
+    if not same or len({(entry[5], entry[6]) for entry in same}) != 1:
+        return None
+    name = same[0][0] if product in same[0][1] else \
+        f'{same[0][0]} (artwork subtype {subtype}, as the device tree gives)'
+    return name, same[0][5], same[0][6]
+
+
+# The scale each panel was tested at on the devices, by its physical pixels upright:
+# Omarchy A's table (omarchy-panel-scale at OrchardLinux/omarchy-a@5b736898085f, before
+# omarchy-a#484). It comes first: a board whose panel it names gets its scale, and Apple's
+# artwork scale is kept beside it where the two differ (the Plus phones: drawn at 3x,
+# shown at 2.5).
+PANEL_TABLE_SOURCE = 'omarchy-a panel table (omarchy-panel-scale at omarchy-a@5b736898085f), tested on devices'
+PANEL_TABLE = {
+    **dict.fromkeys([(768, 1024)], 1),
+    **dict.fromkeys([(1536, 2048), (1620, 2160), (1668, 2224), (1668, 2388), (2048, 2732), (1640, 2360),
+                     (1488, 2266), (1668, 2420), (2064, 2752)], 2),
+    **dict.fromkeys([(640, 960), (640, 1136), (750, 1334), (828, 1792)], 2),
+    **dict.fromkeys([(1080, 1920)], 2.5),
+    **dict.fromkeys([(1125, 2436), (1242, 2688), (1080, 2340), (1170, 2532), (1284, 2778), (1179, 2556),
+                     (1290, 2796), (1206, 2622), (1320, 2868)], 3),
+}
+
+
+def has_screen(board):
+    """Every board but an Apple TV, whose picture is whatever display is connected."""
+    described = tomllib.loads((DEVICES / board / 'device.toml').read_text())
+    return not all(product.startswith('AppleTV') for product in described['device']['apple_products'])
+
+
+def logo_scale(archive, board):
+    """(scale, member) of the boot logo Apple's IPSW gives this board: its artwork scale is the
+    file name's @Nx (applelogo@2x~ipad...), none meaning 1x (applelogo.s5l8940x.img3, the iPad 2).
+    None if the BuildManifest names no logo for the board."""
+    manifest = plistlib.loads(archive.read('BuildManifest.plist'))
+    for identity in manifest.get('BuildIdentities', []):
+        if identity.get('Info', {}).get('DeviceClass', '').lower() != f'{board}ap':
+            continue
+        path = identity.get('Manifest', {}).get('AppleLogo', {}).get('Info', {}).get('Path', '')
+        found = re.fullmatch(r'(?:.*/)?applelogo(?:@([0-9])x)?[~.][^/]*', path, re.I)
+        if found:
+            return int(found[1] or 1), path
+    return None
+
+
+def board_screen(board, profiles=()):
+    """screen.json of one board, from its device tree and boot logo in its boot.json firmware."""
     boot = json.loads((DEVICES / board / 'boot.json').read_text())
     firmware = boot['firmware'][0]
     tree = firmware['inputs'].get('DeviceTree')
-    if tree is None:
-        return None
-    data = zipfile.ZipFile(RemoteFile(firmware['ipsw']['url'])).read(tree['ipsw']['zip'])
-    if hashlib.sha256(data).hexdigest() != tree['sha256']:
-        raise ValueError('DeviceTree differs from boot.json')
-    if data[:4] == b'3gmI':
-        # IMG3 (the 32-bit boards, often encrypted): all square screens with a Home
-        # button, from before Apple's device trees gave a corner radius. No entry
-        # means square to every reader.
-        return None
-    payload = im4p_payload(data)
-    product = adt_node(payload, ['device-tree', 'product']) or {}
-    source = {'ipsw': firmware['ipsw']['build'], 'device_tree': tree['ipsw']['zip']}
-    scale = product.get('artwork-scale-factor', b'')
-    screen = {'schema': 1, 'device': boot['device'], 'source': source,
-              'scale': struct.unpack_from('<I', scale)[0] if len(scale) >= 4 else 1}
+    archive = zipfile.ZipFile(RemoteFile(firmware['ipsw']['url']))
+    source = {'ipsw': firmware['ipsw']['build']}
+    product, data = {}, None
+    if tree is not None:
+        data = archive.read(tree['ipsw']['zip'])
+        if hashlib.sha256(data).hexdigest() != tree['sha256']:
+            raise ValueError('DeviceTree differs from boot.json')
+    if data is not None and data[:4] == b'3gmI':
+        # IMG3 (the 32-bit boards): encrypted, readable with the public key boot.json keeps.
+        key = firmware.get('keys', {}).get(tree['ipsw']['zip'])
+        if key is not None:
+            product = adt_node(img3_payload(data, bytes.fromhex(key['key']), bytes.fromhex(key['iv'])),
+                               ['device-tree', 'product']) or {}
+            source['device_tree'] = tree['ipsw']['zip']
+    elif data is not None:
+        product = adt_node(im4p_payload(data), ['device-tree', 'product']) or {}
+        source['device_tree'] = tree['ipsw']['zip']
+    idiom = product.get('artwork-device-idiom', b'').split(b'\0')[0].decode()
+    if idiom == 'tv':
+        raise ValueError('its device tree describes an Apple TV, its device.toml does not')
+    value = product.get('artwork-scale-factor', b'')
+    tree_scale = struct.unpack_from('<I', value)[0] if len(value) >= 4 else 0
+    logo = logo_scale(archive, board)
+    if tree_scale and logo and logo[0] != tree_scale:
+        raise ValueError(f'the device tree gives scale {tree_scale}, the boot logo {logo[1]} {logo[0]}')
+    if not tree_scale and logo is None:
+        raise ValueError(f'the {firmware["ipsw"]["build"]} IPSW gives no scale: no readable device tree '
+                         'artwork-scale-factor and no boot logo for the board')
+    if tree_scale:
+        source['scale'] = 'device tree artwork-scale-factor'
+    else:
+        # Older or encrypted device trees: the scale of the artwork Apple made for this screen.
+        source['artwork'] = logo[1]
+        source['scale'] = 'boot logo artwork scale'
+    screen = {'schema': 1, 'device': boot['device'], 'source': source, 'scale': tree_scale or logo[0]}
     radius = product.get('display-corner-radius', b'')
     if len(radius) >= 4 and struct.unpack_from('<I', radius)[0]:
         # Points, as a fraction: 83/2 on the iPhone XR, 39/1 on the XS Max. Device trees
@@ -1017,26 +1154,53 @@ def board_screen(board):
     identifier = product.get('framebuffer-identifier', b'').split(b'\0')[0].decode()
     if not re.fullmatch(r'[0-9A-F]{8}(-[0-9A-F]{4}){3}-[0-9A-F]{12}', identifier):
         identifier = ''  # square screens name "0"
+    subtype = product.get('artwork-device-subtype', b'')
+    subtype = struct.unpack_from('<I', subtype)[0] if len(subtype) >= 4 else 0
+    sized = simulator_screen(boot['device'], idiom, subtype, float(screen['scale']), profiles)
+    if sized is not None:
+        name, drawn, panel = sized
+        source['screen'] = f'Xcode simulator profile {name}'
+        screen.update(width=panel[0], height=panel[1])
+        if drawn != panel:
+            # The Plus phones: drawn at the scale, then shrunk to the panel.
+            ratios = (panel[0] * screen['scale'] / drawn[0], panel[1] * screen['scale'] / drawn[1])
+            if abs(ratios[0] - ratios[1]) > 0.001:
+                raise ValueError(f'{name} shrinks its drawing unevenly: {drawn} to {panel}')
+            screen['pixels_per_point'] = round(ratios[0], 4)
     found = simulator_mask(identifier, boot['device'])
     if found is not None:
         source['framebuffer'] = found[0]
         source['outline'] = 'Xcode simulator framebuffer mask'
         width, height, path = pdf_outline(found[1])
+        if sized is not None and (width, height) != (screen['width'], screen['height']):
+            raise ValueError(f'the framebuffer mask is {width}x{height}, the panel {screen["width"]}x{screen["height"]}')
         screen.update(width=width, height=height, outline=path)
     elif identifier:
         raise ValueError(f'Xcode has no framebuffer mask {identifier}; install its simulator profiles')
-    # A board Apple gives no shape for (the square screens) has no file.
-    return screen if 'corner_radius' in screen or 'outline' in screen else None
+    if 'width' in screen:
+        tested = PANEL_TABLE.get(tuple(sorted((screen['width'], screen['height']))))
+        if tested is not None:
+            if tested != screen['scale']:
+                screen['artwork_scale'] = screen['scale']
+            screen['scale'] = tested
+            source['scale'] = PANEL_TABLE_SOURCE
+    return screen
 
 
 def screens():
     """Write devices/<board>/screen.json for every board (macOS with Xcode)."""
     if sys.platform != 'darwin':
         return ['screens reads Apple formats with macOS libraries; run it on a Mac with Xcode']
-    boards = sorted(path.parent.name for path in DEVICES.glob('*/boot.json'))
-    failures = []
+    # Every board directory: one without boot.json is a failure too, never skipped.
+    everything = sorted(path.name for path in DEVICES.iterdir() if path.is_dir())
+    boards = [board for board in everything if has_screen(board)]
+    failures, written = [], 0
     with concurrent.futures.ThreadPoolExecutor(8) as pool:
-        futures = {pool.submit(board_screen, board): board for board in boards}
+        profiles = simulator_screens()
+        futures = {pool.submit(board_screen, board, profiles): board for board in boards
+                   if (DEVICES / board / 'boot.json').is_file()}
+        failures += [f'{board}: no boot.json, so no IPSW to read' for board in boards
+                     if not (DEVICES / board / 'boot.json').is_file()]
         for future in concurrent.futures.as_completed(futures):
             board = futures[future]
             try:
@@ -1044,10 +1208,13 @@ def screens():
             except Exception as error:  # Report every board, not only the first failure.
                 failures.append(f'{board}: {error}')
                 continue
-            if screen is not None:
-                (DEVICES / board / 'screen.json').write_text(json.dumps(screen, indent=2) + '\n')
-    print(f'{len(boards)} boards, {len(failures)} failed')
-    return failures
+            (DEVICES / board / 'screen.json').write_text(json.dumps(screen, indent=2) + '\n')
+            written += 1
+    for board in sorted(set(everything) - set(boards)):
+        print(f'no screen.json: {board}: an Apple TV, no display of its own')
+    print(f'{len(everything)} boards: {written} written, {len(everything) - len(boards)} Apple TVs, '
+          f'{len(failures)} failed')
+    return sorted(failures)
 
 
 def main():

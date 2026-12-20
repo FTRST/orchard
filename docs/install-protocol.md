@@ -88,7 +88,9 @@ A host that re-attaches after a lost link does the same.
 The device reads whole transfers and takes the messages out of them, so the
 host may split or combine messages in its transfers however it likes (a header
 and its payload in one transfer, several messages in one, or a message over
-several) and needs no zero-length packets. The 32-bit boards use 16 KiB OUT
+several). A read completes only when it is full or a short packet arrives, so a
+message whose length is an exact multiple of the endpoint's packet size ends
+with a zero-length packet (tools#261, #268). The 32-bit boards use 16 KiB OUT
 read requests, because their DWC2 USB controller loses framing with larger
 ones, and the host keeps each transfer below that bound. The 64-bit boards keep
 the protocol-sized OUT request.
@@ -152,13 +154,17 @@ Answered in every state, also while the device is finishing:
 
 ```json
 {"protocol": 1, "ecid": "1a2b3c4d5e6f", "board": "j71b", "boot_id": "…",
- "phase": "ready", "staged": ["platform.tar.gz"], "stream": null, "record": null, "error": null}
+ "phase": "ready", "staged": ["platform.tar.gz"], "stream": null, "record": null, "error": null,
+ "features": ["erase"]}
 ```
 
 `board` is the board as in the serial number (the device tree's first
 `compatible` without `apple,`); `ecid` is lowercase hex without padding, or
 `null` when it couldn't be read. `staged` lists the files `Put` staged that
 are still there (the finishing program deletes the ones it consumes).
+`features` names what the receiver does beyond this version's first form:
+`erase`, a plan's `erase` (see [Plan](#plan)). A receiver without the field
+has none; the host sends no plan that needs one it lacks.
 
 The host checks `protocol` first and stops on a version it doesn't speak. A
 device that receives a request it doesn't know answers `unknown-request`.
@@ -224,7 +230,8 @@ event, an error or a log.
 
 The install plan, version 2, exactly as `install_layout.plan` makes it:
 `disk` (path, sector, `table_sha256`), `remove`, `boot`, `root`, `image`,
-`layer`, `entry`, `firmware`, `account`, and optionally `kernel_package`.
+`layer`, `entry`, `firmware`, `account`, and optionally `kernel_package` and
+`erase`.
 `account` may carry `ssh_keys`, the public keys the new user may sign in
 with (`ssh-ed25519 …` lines); without them the installed system takes no SSH
 logins until access is added later. The whole plan is one message, so at
@@ -241,7 +248,7 @@ path's file name:
 ```
 
 `firmware` may be `null`. `kernel_package` is the shape `install_direct.kernel_package`
-builds (`base` is `pacman` or `apk`, the root's package manager); without it
+builds (`base` is `pacman`, `apk`, `dpkg` or `rpm`, the root's package manager); without it
 the finishing program installs the platform layer's files, as today. Every
 `path` must be `/run/orchard/<plain name>`, else `plan-mismatch`.
 
@@ -262,7 +269,13 @@ Allowed when `ready`. The device checks the plan against the live table
 before it changes anything (`install_device.check_plan`): the table must
 still match `table_sha256` and `sector`, `disk.path` must be the device's
 disk, new partitions lie only in free space or the one replaced Linux
-partition, and APFS and every non-Linux partition stay untouched. A plan for
+partition, and APFS and every non-Linux partition stay untouched, except
+those the plan's `erase` names. `erase` is sent only after the user approved
+erasing iOS to give the system the whole disk (the installers' "Use the whole
+iPad instead"): a list of `{"number", "partuuid", "start", "blocks"}`, each
+exactly as `Inspect` reported it. Those partitions are deleted from the table,
+which itself stays (as [Removing iOS](remove-ios.md) does by hand), and their
+ranges join the free space next to them for the new partitions. A plan for
 an LwVM disk is checked and carried out as [LwVM disks](#lwvm-disks) says.
 Then it writes both copies of the new table as `install_direct.new_tables`
 computes them, waits for the partition nodes, reads the table back, writes
@@ -290,8 +303,10 @@ answers `too-large`.
 
 If the link drops, a fresh session starts, or the host stops before the last
 byte, the phase becomes `stream-incomplete`: a zstd stream can't resume
-mid-way, so the host sends `Stream` again from byte 0. The receiver starts
-`orchard-write --resume TARGET MAP BYTES SHA256` for every attempt. The writer
+mid-way, so the host sends `Stream` again from byte 0. A stream accepted while
+`planned` runs `orchard-write TARGET MAP BYTES SHA256`, which writes every
+block in large runs. A stream accepted while `stream-incomplete` runs
+`orchard-write --resume TARGET MAP BYTES SHA256`: the writer
 decodes and hashes the complete stream again, compares each expanded 4 KiB
 unit with the target, skips matching units, and writes changed units in runs
 of at most 64 KiB. It flushes after at most 16 MiB of changed data and once
@@ -308,8 +323,9 @@ is the compressed input length. `compared_bytes`, `skipped_bytes`, and
 `written_bytes` count expanded image data. `read_ops` and `write_ops` count
 target I/O calls, while `flushes` counts successful `fsync` calls. `total_s`,
 `read_s`, `write_s`, and `flush_s` report elapsed seconds for the whole write
-and its target I/O work. These are internal diagnostics; the `Stream` answer
-remains `{"bytes", "sha256"}`.
+and its target I/O work. The `Stream` answer is `{"bytes", "sha256", "writer"}`,
+`writer` being that result (left out when `write.log` doesn't end in a JSON
+object), so the host can log where the time went.
 
 After the last byte the device checks the image's SHA-256, answers `Ok`
 (`{"bytes", "sha256"}`), and from then on finishes by itself (`finishing`),
@@ -400,13 +416,18 @@ which entry owns each chunk. The host reads and computes headers
 ```json
 {"disk": {"path": "/dev/applesftl0", "sector": 4096, "bytes": 15938355200, "table": "lwvm",
           "table_sha256": "…", "chunk_bytes": 16777216, "header": "<8192 hex digits>"},
- "kernel": [{"number": 1, "start": 32768, "sectors": 3145728, "fs": null, "fs_uuid": null, "label": null}]}
+ "kernel": [{"number": 1, "start": 32768, "sectors": 3145728, "fs": null, "fs_uuid": null, "label": null}],
+ "view": [{"number": 3, "start": 32768, "sectors": 20226408, "fs": null, "fs_uuid": null, "label": null}]}
 ```
 
 `table_sha256` is the header's hash. Both copies have to agree, carry a right
 checksum and name the medium's size, else `disk`. `kernel` lists the
 partitions the kernel added, in 512-byte sectors, each probed like a GPT
-partition; the kernel's reader skips an entry whose chunks are scattered.
+partition. The kernel's reader skips an entry whose chunks are scattered;
+the SFTL driver lists those on its view disk (`applesftl<N>lwvm`,
+OrchardLinux/linux#333), after the view's header chunk, in the header's
+order, each in one piece, and `view` has them as `kernel` has the others. A
+kernel without the view disk lists none there.
 
 **Plan** has `disk.table` `lwvm`, `remove` `null`, and numbers in `root` and
 `boot` (`boot` may be `null`: the entry and its files then go to the root's
@@ -418,7 +439,14 @@ own `/boot`, and nothing on the device can start it):
 "root": {"create": true, "number": 4, "start": 2592768, "blocks": 1310720, "partuuid": "…", "fs_uuid": "…", "fs": "ext4", "label": "…"}
 ```
 
-`start` and `blocks` are where the partition lies on the medium, in sectors.
+`start` and `blocks` are where the partition lies on the medium, in sectors;
+for a root with `"scattered": true`, where it lies on the view disk. The
+receiver computes where the kernel shows the root in the table as it will
+be, on the disk or on the view disk, and that has to be the plan's place,
+else `plan-mismatch`. A scattered root is written through the view disk
+(`/dev/applesftl<N>lwvm<entry>`), whose writes the kernel lets reach only the
+chunks of a Linux or XBOOTLDR entry. New entries and the boot partition lie
+in one piece: m1n1 reads a boot partition only in one piece.
 An entry with `create` false is the one that is there: its number, identity
 and kind (Linux for the root, XBOOTLDR for the boot partition) have to be the
 header's, without attributes, and the kernel has to show it where the plan
@@ -428,6 +456,22 @@ exactly the planned entries added over free chunks: every entry that was
 there, every chunk that was taken and every other byte stay as they are, the
 checksum is right, and each new entry owns the planned chunks in order. Else
 `plan-mismatch`, and nothing is written.
+
+When one Linux entry already holds all of Linux's space, in one piece or
+scattered, the host splits whole chunks of it off into the boot partition,
+and the plan's `root` (`create` false) has `"split": true`. The boot
+partition takes the entry's last chunks in LwVM order where they lie back to
+back, else the last run of its chunks, in LwVM order, that does
+(`orchard_formats::lwvm::split_linux_tail`). The root has to be the last
+entry, a Linux entry without attributes, and the kernel has to show it at
+its present size. The receiver takes the header only if it is the old one
+with the root's end moved to its new size (its last chunk may stay partly
+used), and one new XBOOTLDR entry, the plan's `boot` with `create` true, over
+the root's virtual range from there to its old end and over a run of the
+root's chunks that lies back to back and in order, in the root's LwVM order
+too; the root keeps every other chunk in its order. No other chunk changes
+hands and no other byte changes. After the re-read of both disks the kernel
+has to show the root at its new size where the new table puts it.
 
 The copy at the end of the first chunk is written first, then the primary,
 each read back. Stopped between the two, the copies disagree, the kernel

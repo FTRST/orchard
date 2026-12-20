@@ -1,3 +1,7 @@
+The pear logo artwork is copyright © 2026 Henrik Klee, all rights
+reserved, and is not covered by the code licenses. "Orchard Linux" and the
+pear logo are trademarks of Henrik Klee; see TRADEMARKS.md.
+
 Default project license: GPL-2.0-or-later (LICENSE).
 Kernel sources and patches: existing per-file SPDX identifiers; GPL version 2 text in LICENSE.
 
@@ -20,6 +24,11 @@ Reference workflow: c20b85ebb951; sources now under devices/a5/scripts.
 GPL version 2 (LICENSE). Adapted 2026-11-07: library interfaces, caller-supplied
 keys, indexed HFS lookup, validation and recipe integration. No Apple firmware
 or decryption keys are included.
+
+The external display's ALSA UCM profile (system/defaults/usr/share/alsa/ucm2:
+conf.d/apple-dispext, Orchard/dispext) is based on Paul Praschl's (Pauli1Go)
+a12z-linux rootfs configuration, MIT: https://github.com/Pauli1Go/a12z-linux
+Reference revision: 0fd8b5d.
 
 m1n1: Asahi Linux Contributors, MIT (LICENSES/m1n1.txt).
 Wireless regulatory database: LICENSES/wireless-regdb.txt.

@@ -69,13 +69,23 @@
           "pattern": "^/(?:[A-Za-z0-9][A-Za-z0-9._-]{0,63})?$"
         },
         "base": {
-          "enum": ["pacman", "apk"],
-          "description": "The root's package manager; the installer installs the kernel as its package (kernel_packages.py). Without it the installer asks the root."
+          "enum": ["pacman", "apk", "dpkg", "rpm"],
+          "description": "The root's package manager; the installer installs the kernel as its package (tools: kernel_package.rs). Without it the installer asks the root."
         },
         "ready": {
           "type": "string",
           "pattern": "^/run/[A-Za-z0-9][A-Za-z0-9._/-]{0,127}$",
           "description": "A file the started system creates once it is ready; the installer waits for it over the session's SSH."
+        },
+        "minimum_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The least space the system can be installed in: its root partition, with the installed system and room for its updates. The installer adds the boot partition where it makes one, and refuses less. Without it, the system needs 10 GB in all, the boot partition included (docs/distribution-contract.md, Space a system needs)."
+        },
+        "recommended_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The space the installer recommends giving the system, at least minimum_bytes. Below it the installer asks before it goes on; it never refuses."
         },
         "account": {
           "type": "object",

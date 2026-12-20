@@ -36,6 +36,15 @@ requests in [OrchardLinux/linux](https://github.com/OrchardLinux/linux) and
 [OrchardLinux/m1n1](https://github.com/OrchardLinux/m1n1), never patch files
 here.
 
+## What ships on the device
+
+What runs on a device in production (the initramfs, services, helpers in
+`runtime/` and firmware handling) is POSIX sh or C. Python stays on the host
+(the producers, `src/orchard`, tests): it is fine for prototyping a device
+feature, but a pull request that adds a Python script or service to what the
+device runs is reworked before it lands. Desktop rules are in omarchy-a's
+CONTRIBUTING.md.
+
 ## One topic per pull request
 
 Keep separate topics in separate PRs, each with a description of the problem
@@ -73,6 +82,18 @@ through the merge, and code that isn't in the tree yet is tagged
 `contrib/<login>-<topic>`. The device's `devices/<board>/README.md` (or its
 bring-up doc in `docs/bring-up/`) lists that code under "Unmerged code" and
 the follow-ups under "Open work", so you can pick them up from there.
+
+## When something is missing: draft
+
+When a review finds something missing (a fix, a test result, evidence, an
+answer), we say exactly what in the pull request and set it to **draft**.
+Add what's missing, then mark it **Ready for review** again (the button at
+the bottom of the pull request): that puts it back in our next review. A pull
+request that is not a draft is always waiting on us, never on you.
+
+After three days without activity on a draft, we look at it again and decide
+whether it is ready as it stands. A draft whose request goes unanswered for a
+week is closed; reopen it any time once you've added what was asked.
 
 ## Sign-off
 

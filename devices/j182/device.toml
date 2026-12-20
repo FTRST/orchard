@@ -35,8 +35,8 @@ status = "supported"
 # device tree.
 [features]
 display = "untested" # Boot loader's framebuffer (simpledrm), shared A13 file
-screen_off = "missing"
-backlight = "missing"
+screen_off = "untested" # blanking through the DWI backlight, as on the iPhone 11 (linux#495)
+backlight = "untested" # DWI backlight (apple,t8030-dwi-bl) enabled for this LCD panel (linux#495); working on the iPhone 11 (n104)
 gpu_desktop = "missing"
 touch = "missing" # K1F19,12 on SPI3 with the PMGR touch clock (linux#172); its device tree node follows
 buttons = "untested" # macsmc-input through the A13 SMC
@@ -48,6 +48,7 @@ storage_read = "untested" # ANS NVMe on the A13 path (linux#144)
 storage_write = "untested" # namespace 1 only, the write gate keeps the others read-only (linux#145)
 wifi = "missing" # BCM4355 C1 (longana) on PCIe port 0 with a UART link; its device tree node follows
 bluetooth_input = "missing"
+smart_connector = "untested" # Bellatrix on i2c2 at 0x13 with interrupt and reset lines swapped (t8030-ipad9.dtsi), for orchard-smart-connector; tested on J171a
 bluetooth_audio = "missing"
 cellular = "missing"
 battery = "untested" # macsmc-power through the A13 SMC
@@ -60,5 +61,6 @@ usb_network = "untested"
 usb_host = "missing"
 audio_output = "missing"
 audio_input = "missing"
+vibration = "none"
 camera = "missing"
 video_decode_hevc = "missing"

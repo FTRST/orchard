@@ -8,13 +8,33 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
+ARCHITECTURES = {"aarch64", "armv7"}
+
+
+def check_architectures(test, d):
+    """Both architectures, or the ones listed and a reason for each other: never silent."""
+    if "architectures" not in d:
+        test.assertNotIn("unavailable", d)
+        return
+    has = d["architectures"]
+    test.assertTrue(has)
+    test.assertEqual(len(has), len(set(has)))
+    test.assertTrue(set(has) <= ARCHITECTURES)
+    test.assertEqual(set(d.get("unavailable", {})), ARCHITECTURES - set(has))
+    for line in d.get("unavailable", {}).values():
+        # One terminal line, in place of the list's hint.
+        test.assertTrue(line.strip())
+        test.assertLessEqual(len(line), 60)
+
+
 class DistributionsTest(unittest.TestCase):
     def setUp(self):
         self.data = tomllib.loads((ROOT / "distributions.toml").read_text())
 
     def test_every_system_is_complete_and_listed_once(self):
         self.assertEqual(self.data["schema"], 1)
-        ids = [d["id"] for d in self.data["distribution"]]
+        # Current and former ids alike name one system only.
+        ids = [i for d in self.data["distribution"] for i in [d["id"], *d.get("formerly", [])]]
         self.assertEqual(len(ids), len(set(ids)))
         for d in self.data["distribution"]:
             with self.subTest(d["id"]):
@@ -30,8 +50,38 @@ class DistributionsTest(unittest.TestCase):
                 for c in d["channels"]:
                     self.assertTrue(set(c) <= {"name", "orchard"})
                     self.assertIn(c.get("orchard", "dev"), {"dev", "latest"})
+                if "tags" in d:
+                    # A tag prefix of the repository's releases; releases
+                    # only, so no edge or dev channel.
+                    self.assertRegex(d["tags"], r"^[A-Za-z0-9._-]+$")
+                    self.assertEqual(set(names), {"stable"})
+                for former in d.get("formerly", []):
+                    self.assertRegex(former, r"^[a-z0-9-]+$")
+                self.assertTrue(set(d) <= {"id", "formerly", "name", "repository", "channels", "tags", "architectures",
+                                           "unavailable", "wordmark"})
+                check_architectures(self, d)
                 if "wordmark" in d:
                     self.assertTrue(d["wordmark"].strip().startswith("<svg"))
+
+    def test_minimal_alpine_keeps_its_former_id(self):
+        alpine = next(d for d in self.data["distribution"] if d["id"] == "alpine")
+        self.assertEqual(alpine["formerly"], ["minimal-linux"])
+
+    def test_a_system_for_one_architecture_says_why_not_the_other(self):
+        fedora = {"architectures": ["aarch64"],
+                  "unavailable": {"armv7": "Fedora has no 32-bit ARM version."}}
+        check_architectures(self, fedora)
+        check_architectures(self, {})
+        for bad in ({"architectures": ["aarch64"]},
+                    {"architectures": ["aarch64"], "unavailable": {"armv7": " "}},
+                    {"architectures": ["aarch64"], "unavailable": {"armv7": "x" * 61}},
+                    {"architectures": ["aarch64", "aarch64"], "unavailable": {"armv7": "x"}},
+                    {"architectures": ["x86_64"], "unavailable": {"armv7": "x", "aarch64": "x"}},
+                    {"architectures": [], "unavailable": {"armv7": "x", "aarch64": "x"}},
+                    {"architectures": ["aarch64"], "unavailable": {"armv7": "x", "aarch64": "x"}},
+                    {"unavailable": {"armv7": "x"}}):
+            with self.subTest(bad), self.assertRaises(AssertionError):
+                check_architectures(self, bad)
 
     def test_the_flagship_comes_first(self):
         self.assertEqual(self.data["distribution"][0]["id"], "omarchy-a")

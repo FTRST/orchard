@@ -1,0 +1,600 @@
+--- a/buffyboard/config.c
++++ b/buffyboard/config.c
+@@ -15,6 +15,7 @@
+ #include <ini.h>
+ #include <stdlib.h>
+ #include <string.h>
++#include <unistd.h>
+ 
+ 
+ /**
+@@ -123,6 +124,11 @@
+ }
+ 
+ void bb_config_parse_file(const char *path, bb_config_opts *opts) {
++    /* Orchard: a file that isn't there is no invalid one (ini_parse() answers -1 for both) */
++    if (access(path, F_OK) != 0) {
++        bbx_log(BBX_LOG_LEVEL_VERBOSE, "No config file %s", path);
++        return;
++    }
+     bbx_log(BBX_LOG_LEVEL_VERBOSE, "Parsing config file %s", path);
+     if (ini_parse(path, parsing_handler, opts) != 0) {
+         bbx_log(BBX_LOG_LEVEL_ERROR, "Ignoring invalid config file %s", path);
+--- a/buffyboard/main.c
++++ b/buffyboard/main.c
+@@ -26,6 +26,11 @@
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <unistd.h>
++#include <string.h>
++
++#include <linux/fb.h>
++#include <linux/kd.h>
++#include <sys/ioctl.h>
+ 
+ 
+ /**
+@@ -76,6 +81,12 @@
+  */
+ static void pop_checked_modifier_keys(void);
+ 
++/**
++ * Orchard: hide the keyboard (true) and leave a tab at the bottom edge, or
++ * show it again (false); the state is kept in ORCHARD_HIDDEN_FILE.
++ */
++static void orchard_request_hidden(bool hidden);
++
+ 
+ /**
+  * Static functions
+@@ -105,6 +116,14 @@
+ 
+     bbx_force_feedback_play();
+ 
++    /* Orchard: the hide key at the end of the bottom row */
++    const char *text = lv_buttonmatrix_get_button_text(kb, btn_id);
++    if (text && strcmp(text, LV_SYMBOL_KEYBOARD) == 0) {
++        pop_checked_modifier_keys();
++        orchard_request_hidden(true);
++        return;
++    }
++
+     if (sq2lv_is_layer_switcher(kb, btn_id)) {
+         pop_checked_modifier_keys();
+         sq2lv_switch_layer(kb, btn_id);
+@@ -195,6 +214,194 @@
+ }
+ 
+ /**
++ * Orchard: follow the console. Every half second: a desktop that took the
++ * console (KD_GRAPHICS) without a terminal switch gets no key presses from
++ * here, and the keyboard comes back when the console does; a terminal that a
++ * getty reset is shrunk again (a no-op while its size is right); a turned
++ * console (fbcon/rotate) ends the program, which its service starts again in
++ * the new orientation.
++ */
++static int console_mode = -1;
++static char console_rotation[8];
++
++/**
++ * Orchard: hidden, the keyboard leaves a small tab at the bottom edge and the
++ * console takes the rest of the screen; a tap on the tab brings it back. The
++ * hide key, the tab and `orchard-keyboard show|hide` all go through
++ * ORCHARD_HIDDEN_FILE, so the state outlives a restart (a turned console).
++ */
++#define ORCHARD_HIDDEN_FILE "/run/orchard-keyboard.hidden"
++static lv_display_t *orchard_display;
++static int32_t orchard_hor_res, orchard_ver_res, orchard_keyboard_height, orchard_tab_height;
++static lv_obj_t *orchard_tab;
++static bool orchard_hidden;
++
++/* The part of the screen that is ours: HEIGHT at the bottom, the console above. */
++static void orchard_place(int32_t height) {
++    int32_t rest = orchard_ver_res - height;
++    switch (cli_opts.rotation) {
++    case LV_DISPLAY_ROTATION_0:
++    case LV_DISPLAY_ROTATION_180:
++        lv_display_set_resolution(orchard_display, orchard_hor_res, height);
++        lv_display_set_offset(orchard_display, 0, cli_opts.rotation == LV_DISPLAY_ROTATION_0? rest : 0);
++        break;
++    case LV_DISPLAY_ROTATION_90:
++    case LV_DISPLAY_ROTATION_270:
++        lv_display_set_resolution(orchard_display, height, orchard_hor_res);
++        lv_display_set_offset(orchard_display, cli_opts.rotation == LV_DISPLAY_ROTATION_90? rest : 0, 0);
++        break;
++    }
++    bb_terminal_init(rest - 8, orchard_hor_res, orchard_ver_res);
++}
++
++static void orchard_set_hidden(bool hidden) {
++    if (hidden == orchard_hidden)
++        return;
++    orchard_hidden = hidden;
++    lv_obj_t *screen = lv_screen_active();
++    if (hidden) {
++        /* The keyboard's area goes black before the console grows over it. */
++        lv_obj_add_flag(keyboard, LV_OBJ_FLAG_HIDDEN);
++        lv_obj_set_style_bg_color(screen, lv_color_black(), 0);
++        lv_obj_invalidate(screen);
++        lv_refr_now(orchard_display);
++        orchard_place(orchard_tab_height);
++        bb_terminal_shrink_current();
++        lv_obj_set_size(orchard_tab, LV_HOR_RES / 4, LV_VER_RES);
++        lv_obj_align(orchard_tab, LV_ALIGN_BOTTOM_MID, 0, 0);
++        lv_obj_remove_flag(orchard_tab, LV_OBJ_FLAG_HIDDEN);
++    } else {
++        /* The console shrinks first, then the keyboard draws below it. */
++        lv_obj_add_flag(orchard_tab, LV_OBJ_FLAG_HIDDEN);
++        orchard_place(orchard_keyboard_height);
++        bb_terminal_shrink_current();
++        lv_obj_remove_local_style_prop(screen, LV_STYLE_BG_COLOR, 0);
++        lv_obj_set_size(keyboard, LV_HOR_RES, LV_VER_RES);
++        lv_obj_remove_flag(keyboard, LV_OBJ_FLAG_HIDDEN);
++    }
++    lv_obj_invalidate(screen);
++    lv_refr_now(orchard_display);
++}
++
++static void orchard_request_hidden(bool hidden) {
++    if (hidden) {
++        int fd = open(ORCHARD_HIDDEN_FILE, O_WRONLY|O_CREAT|O_CLOEXEC, 0644);
++        if (fd >= 0)
++            close(fd);
++    } else {
++        unlink(ORCHARD_HIDDEN_FILE);
++    }
++    orchard_set_hidden(hidden);
++}
++
++static void orchard_tab_cb(lv_event_t *event) {
++    (void) event;
++    bbx_force_feedback_play();
++    orchard_request_hidden(false);
++}
++
++static void read_console_rotation(char *buffer, size_t size) {
++    buffer[0] = 0;
++    int fd = open("/sys/class/graphics/fbcon/rotate", O_RDONLY|O_CLOEXEC);
++    if (fd < 0)
++        return;
++    ssize_t n = read(fd, buffer, size - 1);
++    close(fd);
++    buffer[n > 0 ? n : 0] = 0;
++}
++
++/**
++ * Orchard: a console that clears the whole screen (a getty starting again
++ * after a failed login resets its terminal) wipes the keyboard too, and
++ * nothing tells the keyboard. One pixel of its own that never changes (the
++ * keyboard's bottom left corner, or the tab's top) is read back from the
++ * framebuffer every half second; when it is no longer what was drawn there,
++ * the keyboard draws itself again.
++ */
++static int orchard_fb = -1;
++static struct fb_var_screeninfo orchard_fb_var;
++static struct fb_fix_screeninfo orchard_fb_fix;
++static off_t orchard_probe_pos = -1;
++static uint32_t orchard_probe_value;
++
++static void orchard_probe_open(void) {
++    orchard_fb = open("/dev/fb0", O_RDONLY|O_CLOEXEC);
++    if (orchard_fb >= 0 && (ioctl(orchard_fb, FBIOGET_VSCREENINFO, &orchard_fb_var) != 0 ||
++                            ioctl(orchard_fb, FBIOGET_FSCREENINFO, &orchard_fb_fix) != 0)) {
++        close(orchard_fb);
++        orchard_fb = -1;
++    }
++}
++
++/* Where the framebuffer holds the point X, Y of this display: as LVGL's fbdev driver writes it. */
++static off_t orchard_fb_pos(int32_t x, int32_t y) {
++    lv_area_t area = { x + orchard_display->offset_x, y + orchard_display->offset_y,
++                       x + orchard_display->offset_x, y + orchard_display->offset_y };
++    lv_display_rotate_area(orchard_display, &area);
++    uint32_t px_size = lv_color_format_get_size(lv_display_get_color_format(orchard_display));
++    return (off_t) (area.x1 + orchard_fb_var.xoffset) * px_size +
++           (off_t) (area.y1 + orchard_fb_var.yoffset) * orchard_fb_fix.line_length;
++}
++
++static bool orchard_probe_read(off_t pos, uint32_t *value) {
++    *value = 0;
++    uint32_t px_size = lv_color_format_get_size(lv_display_get_color_format(orchard_display));
++    return px_size <= sizeof(*value) && pread(orchard_fb, value, px_size, pos) == (ssize_t) px_size;
++}
++
++static void orchard_redraw_if_wiped(void) {
++    if (orchard_fb < 0)
++        return;
++    off_t pos = orchard_hidden ? orchard_fb_pos(LV_HOR_RES / 2, 2) : orchard_fb_pos(1, LV_VER_RES - 2);
++    uint32_t value;
++    if (!orchard_probe_read(pos, &value))
++        return;
++    if (pos == orchard_probe_pos && value == orchard_probe_value)
++        return;
++    if (pos == orchard_probe_pos)
++        bbx_log(BBX_LOG_LEVEL_VERBOSE, "The console cleared the keyboard; drawing it again");
++    /* Wiped, or nothing known yet about this spot: draw everything, then note what is there. */
++    lv_obj_invalidate(lv_screen_active());
++    lv_refr_now(orchard_display);
++    if (orchard_probe_read(pos, &value)) {
++        orchard_probe_pos = pos;
++        orchard_probe_value = value;
++    }
++}
++
++static void follow_console_cb(lv_timer_t *timer) {
++    (void) timer;
++    char rotation[sizeof(console_rotation)];
++    read_console_rotation(rotation, sizeof(rotation));
++    if (strcmp(rotation, console_rotation) != 0) {
++        bbx_log(BBX_LOG_LEVEL_WARNING, "The console turned; starting again");
++        bb_terminal_reset_all();
++        exit(0);
++    }
++    int mode = -1;
++    int fd = open("/dev/tty0", O_RDONLY|O_NOCTTY|O_CLOEXEC);
++    if (fd >= 0) {
++        if (ioctl(fd, KDGETMODE, &mode) != 0)
++            mode = -1;
++        close(fd);
++    }
++    bool hidden = access(ORCHARD_HIDDEN_FILE, F_OK) == 0;
++    if (hidden != orchard_hidden)
++        orchard_set_hidden(hidden);
++    if (mode != console_mode) {
++        console_mode = mode;
++        redraw_requested = true;
++        on_new_terminal();
++    } else if (mode == KD_TEXT) {
++        bb_terminal_shrink_current();
++    }
++    if (mode == KD_TEXT)
++        orchard_redraw_if_wiped();
++    else
++        orchard_probe_pos = -1;   /* a desktop's screen: never drawn over */
++}
++
++/**
+  * Main
+  */
+ 
+@@ -266,6 +473,13 @@
+     /* Prepare for terminal resizing and reset */
+     bb_terminal_init(tty_height - 8, hor_res, ver_res);
+ 
++    /* Orchard: what hiding and showing need */
++    orchard_display = disp;
++    orchard_hor_res = hor_res;
++    orchard_ver_res = ver_res;
++    orchard_keyboard_height = keyboard_height;
++    orchard_tab_height = keyboard_height / 6;
++
+     /* Initialise theme */
+     bbx_theme_apply(bbx_themes_themes[conf_opts.theme.default_id]);
+     lv_theme_apply(lv_screen_active());
+@@ -287,6 +501,24 @@
+     /* Apply default keyboard layout */
+     sq2lv_switch_layout(keyboard, SQ2LV_LAYOUT_TERMINAL_US);
+ 
++    /* Orchard: the tab that brings a hidden keyboard back */
++    orchard_tab = lv_obj_create(lv_screen_active());   /* a plain object: lv_conf.h has no buttons */
++    lv_obj_add_flag(orchard_tab, LV_OBJ_FLAG_CLICKABLE);
++    lv_obj_remove_flag(orchard_tab, LV_OBJ_FLAG_SCROLLABLE);
++    lv_obj_set_style_pad_all(orchard_tab, 0, 0);
++    lv_obj_set_style_border_width(orchard_tab, 0, 0);
++    lv_obj_t *tab_label = lv_label_create(orchard_tab);
++    lv_label_set_text(tab_label, LV_SYMBOL_KEYBOARD);
++    lv_obj_center(tab_label);
++    lv_obj_set_style_radius(orchard_tab, LV_RADIUS_CIRCLE, 0);
++    lv_obj_set_style_bg_color(orchard_tab, lv_color_hex(0x404040), 0);
++    lv_obj_set_style_bg_opa(orchard_tab, LV_OPA_COVER, 0);
++    lv_obj_set_style_text_color(orchard_tab, lv_color_white(), 0);
++    lv_obj_add_event_cb(orchard_tab, orchard_tab_cb, LV_EVENT_CLICKED, NULL);
++    lv_obj_add_flag(orchard_tab, LV_OBJ_FLAG_HIDDEN);
++    if (access(ORCHARD_HIDDEN_FILE, F_OK) == 0)
++        orchard_set_hidden(true);
++
+     int fd_epoll = epoll_create1(EPOLL_CLOEXEC);
+     if (fd_epoll == -1) {
+         perror("epoll_create1() is failed");
+@@ -346,6 +578,11 @@
+ 
+     sigemptyset(&sigmask);
+ 
++    /* Orchard: follow the console's mode, size and rotation, and draw again what it wiped */
++    read_console_rotation(console_rotation, sizeof(console_rotation));
++    orchard_probe_open();
++    lv_timer_create(follow_console_cb, 500, NULL);
++
+     /* Periodically run timer / task handler */
+     while(1) {
+         uint32_t time_till_next = lv_timer_handler();
+--- a/buffyboard/sq2lv_layouts.c
++++ b/buffyboard/sq2lv_layouts.c
+@@ -17,14 +17,14 @@
+ 
+ /* Layer: Lowercase letters - generated from base */
+ 
+-static const uint32_t num_keys_lower_terminal_us = 38;
++static const uint32_t num_keys_lower_terminal_us = 39;
+ 
+ static const char * const keycaps_lower_terminal_us[] = { \
+     "Ctrl", "Alt", LV_SYMBOL_UP, LV_SYMBOL_DOWN, LV_SYMBOL_LEFT, LV_SYMBOL_RIGHT, "\n", \
+     "q", "w", "e", "r", "t", "y", "u", "i", "o", "p", "\n", \
+     "a", "s", "d", "f", "g", "h", "j", "k", "l", "\n", \
+     SQ2LV_SYMBOL_SHIFT, "z", "x", "c", "v", "b", "n", "m", LV_SYMBOL_BACKSPACE, "\n", \
+-    "123", " ", ">_", LV_SYMBOL_OK, "" \
++    "123", " ", ">_", LV_SYMBOL_OK, LV_SYMBOL_KEYBOARD, "" \
+ };
+ 
+ static const lv_buttonmatrix_ctrl_t attributes_lower_terminal_us[] = { \
+@@ -32,7 +32,7 @@
+     LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, \
+     LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, \
+     SQ2LV_CTRL_MOD_INACTIVE | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 3, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, SQ2LV_CTRL_NON_CHAR | 3, \
+-    SQ2LV_CTRL_NON_CHAR | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 3, 7, SQ2LV_CTRL_NON_CHAR | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 3, SQ2LV_CTRL_NON_CHAR | 3 \
++    SQ2LV_CTRL_NON_CHAR | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 3, 7, SQ2LV_CTRL_NON_CHAR | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 3, SQ2LV_CTRL_NON_CHAR | 3, SQ2LV_CTRL_NON_CHAR | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 3 \
+ };
+ 
+ static const uint32_t num_modifiers_lower_terminal_us = 2;
+@@ -66,7 +66,7 @@
+     6, 7, 8, 9, 10, 11, 12, 13, 14, 15, \
+     16, 17, 18, 19, 20, 21, 22, 23, 24, \
+     -1, 25, 26, 27, 28, 29, 30, 31, 32, \
+-    -1, 33, -1, 34 \
++    -1, 33, -1, 34, -1 \
+ };
+ 
+ static const int scancode_nums_lower_terminal_us[] = { \
+@@ -74,19 +74,19 @@
+     1, 1, 1, 1, 1, 1, 1, 1, 1, 1, \
+     1, 1, 1, 1, 1, 1, 1, 1, 1, \
+     0, 1, 1, 1, 1, 1, 1, 1, 1, \
+-    0, 1, 0, 1 \
++    0, 1, 0, 1, 0 \
+ };
+ 
+ /* Layer: Uppercase letters - generated from upper */
+ 
+-static const uint32_t num_keys_upper_terminal_us = 38;
++static const uint32_t num_keys_upper_terminal_us = 39;
+ 
+ static const char * const keycaps_upper_terminal_us[] = { \
+     "Ctrl", "Alt", "PgUp", "PgDn", "Home", "End", "\n", \
+     "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "\n", \
+     "A", "S", "D", "F", "G", "H", "J", "K", "L", "\n", \
+     SQ2LV_SYMBOL_SHIFT, "Z", "X", "C", "V", "B", "N", "M", LV_SYMBOL_BACKSPACE, "\n", \
+-    "123", " ", ">_", LV_SYMBOL_OK, "" \
++    "123", " ", ">_", LV_SYMBOL_OK, LV_SYMBOL_KEYBOARD, "" \
+ };
+ 
+ static const lv_buttonmatrix_ctrl_t attributes_upper_terminal_us[] = { \
+@@ -94,7 +94,7 @@
+     LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, \
+     LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, \
+     SQ2LV_CTRL_MOD_ACTIVE | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 3, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, SQ2LV_CTRL_NON_CHAR | 3, \
+-    SQ2LV_CTRL_NON_CHAR | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 3, 7, SQ2LV_CTRL_NON_CHAR | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 3, SQ2LV_CTRL_NON_CHAR | 3 \
++    SQ2LV_CTRL_NON_CHAR | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 3, 7, SQ2LV_CTRL_NON_CHAR | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 3, SQ2LV_CTRL_NON_CHAR | 3, SQ2LV_CTRL_NON_CHAR | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 3 \
+ };
+ 
+ static const uint32_t num_modifiers_upper_terminal_us = 2;
+@@ -128,7 +128,7 @@
+     6, 8, 10, 12, 14, 16, 18, 20, 22, 24, \
+     26, 28, 30, 32, 34, 36, 38, 40, 42, \
+     -1, 44, 46, 48, 50, 52, 54, 56, 58, \
+-    -1, 59, -1, 60 \
++    -1, 59, -1, 60, -1 \
+ };
+ 
+ static const int scancode_nums_upper_terminal_us[] = { \
+@@ -136,19 +136,19 @@
+     2, 2, 2, 2, 2, 2, 2, 2, 2, 2, \
+     2, 2, 2, 2, 2, 2, 2, 2, 2, \
+     0, 2, 2, 2, 2, 2, 2, 2, 1, \
+-    0, 1, 0, 1 \
++    0, 1, 0, 1, 0 \
+ };
+ 
+ /* Layer: Numbers / symbols - generated from numbers */
+ 
+-static const uint32_t num_keys_numbers_terminal_us = 39;
++static const uint32_t num_keys_numbers_terminal_us = 40;
+ 
+ static const char * const keycaps_numbers_terminal_us[] = { \
+     "Ctrl", "Alt", LV_SYMBOL_UP, LV_SYMBOL_DOWN, LV_SYMBOL_LEFT, LV_SYMBOL_RIGHT, "\n", \
+     "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "\n", \
+     "*", "#", "$", "/", "&", "-", "_", "+", "(", ")", "\n", \
+     "τ=\\", ",", "\"", "'", ":", ";", "!", "?", LV_SYMBOL_BACKSPACE, "\n", \
+-    "ABC", " ", ".", LV_SYMBOL_OK, "" \
++    "ABC", " ", ".", LV_SYMBOL_OK, LV_SYMBOL_KEYBOARD, "" \
+ };
+ 
+ static const lv_buttonmatrix_ctrl_t attributes_numbers_terminal_us[] = { \
+@@ -156,7 +156,7 @@
+     LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, \
+     LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, \
+     SQ2LV_CTRL_NON_CHAR | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 3, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, SQ2LV_CTRL_NON_CHAR | 3, \
+-    SQ2LV_CTRL_NON_CHAR | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 3, 7, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, SQ2LV_CTRL_NON_CHAR | 3 \
++    SQ2LV_CTRL_NON_CHAR | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 3, 7, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, SQ2LV_CTRL_NON_CHAR | 3, SQ2LV_CTRL_NON_CHAR | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 3 \
+ };
+ 
+ static const uint32_t num_modifiers_numbers_terminal_us = 2;
+@@ -190,7 +190,7 @@
+     6, 7, 8, 9, 10, 11, 12, 13, 14, 15, \
+     16, 18, 20, 22, 23, 25, 26, 28, 30, 32, \
+     -1, 34, 35, 37, 38, 40, 41, 43, 45, \
+-    -1, 46, 47, 48 \
++    -1, 46, 47, 48, -1 \
+ };
+ 
+ static const int scancode_nums_numbers_terminal_us[] = { \
+@@ -198,19 +198,19 @@
+     1, 1, 1, 1, 1, 1, 1, 1, 1, 1, \
+     2, 2, 2, 1, 2, 1, 2, 2, 2, 2, \
+     0, 1, 2, 1, 2, 1, 2, 2, 1, \
+-    0, 1, 1, 1 \
++    0, 1, 1, 1, 0 \
+ };
+ 
+ /* Layer: Symbols - generated from symbols */
+ 
+-static const uint32_t num_keys_symbols_terminal_us = 39;
++static const uint32_t num_keys_symbols_terminal_us = 40;
+ 
+ static const char * const keycaps_symbols_terminal_us[] = { \
+     "Ctrl", "Alt", LV_SYMBOL_UP, LV_SYMBOL_DOWN, LV_SYMBOL_LEFT, LV_SYMBOL_RIGHT, "\n", \
+     "~", "`", "|", "·", "√", "π", "τ", "÷", "×", "¶", "\n", \
+     "©", "®", "£", "€", "¥", "^", "°", "@", "{", "}", "\n", \
+     "123", "\\", "%", "<", ">", "=", "[", "]", LV_SYMBOL_BACKSPACE, "\n", \
+-    "ABC", " ", ".", LV_SYMBOL_OK, "" \
++    "ABC", " ", ".", LV_SYMBOL_OK, LV_SYMBOL_KEYBOARD, "" \
+ };
+ 
+ static const lv_buttonmatrix_ctrl_t attributes_symbols_terminal_us[] = { \
+@@ -218,7 +218,7 @@
+     LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, \
+     LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, \
+     SQ2LV_CTRL_NON_CHAR | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 3, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, SQ2LV_CTRL_NON_CHAR | 3, \
+-    SQ2LV_CTRL_NON_CHAR | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 3, 7, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, SQ2LV_CTRL_NON_CHAR | 3 \
++    SQ2LV_CTRL_NON_CHAR | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 3, 7, LV_BUTTONMATRIX_CTRL_POPOVER | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 2, SQ2LV_CTRL_NON_CHAR | 3, SQ2LV_CTRL_NON_CHAR | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 3 \
+ };
+ 
+ static const uint32_t num_modifiers_symbols_terminal_us = 2;
+@@ -252,7 +252,7 @@
+     6, 8, 9, -1, -1, -1, -1, -1, -1, -1, \
+     -1, -1, -1, -1, -1, 11, -1, 13, 15, 17, \
+     -1, 19, 20, 22, 24, 26, 27, 28, 29, \
+-    -1, 30, 31, 32 \
++    -1, 30, 31, 32, -1 \
+ };
+ 
+ static const int scancode_nums_symbols_terminal_us[] = { \
+@@ -260,19 +260,19 @@
+     2, 1, 2, 0, 0, 0, 0, 0, 0, 0, \
+     0, 0, 0, 0, 0, 2, 0, 2, 2, 2, \
+     0, 1, 2, 2, 2, 1, 1, 1, 1, \
+-    0, 1, 1, 1 \
++    0, 1, 1, 1, 0 \
+ };
+ 
+ /* Layer: Actions - generated from actions */
+ 
+-static const uint32_t num_keys_actions_terminal_us = 30;
++static const uint32_t num_keys_actions_terminal_us = 31;
+ 
+ static const char * const keycaps_actions_terminal_us[] = { \
+     "Ctrl", "Alt", "PgUp", "PgDn", "Home", "End", "\n", \
+     "F1", "F2", "F3", "F4", "F5", "F6", "\n", \
+     "F7", "F8", "F9", "F10", "F11", "F12", "\n", \
+     "Esc", "Tab", "Pause", "Insert", LV_SYMBOL_UP, "Del", "\n", \
+-    "ABC", "Menu", "Break", LV_SYMBOL_LEFT, LV_SYMBOL_DOWN, LV_SYMBOL_RIGHT, "" \
++    "ABC", "Menu", "Break", LV_SYMBOL_LEFT, LV_SYMBOL_DOWN, LV_SYMBOL_RIGHT, LV_SYMBOL_KEYBOARD, "" \
+ };
+ 
+ static const lv_buttonmatrix_ctrl_t attributes_actions_terminal_us[] = { \
+@@ -280,7 +280,7 @@
+     SQ2LV_CTRL_NON_CHAR | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 3, SQ2LV_CTRL_NON_CHAR | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 3, SQ2LV_CTRL_NON_CHAR | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 3, SQ2LV_CTRL_NON_CHAR | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 3, SQ2LV_CTRL_NON_CHAR | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 3, SQ2LV_CTRL_NON_CHAR | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 3, \
+     SQ2LV_CTRL_NON_CHAR | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 3, SQ2LV_CTRL_NON_CHAR | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 3, SQ2LV_CTRL_NON_CHAR | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 3, SQ2LV_CTRL_NON_CHAR | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 3, SQ2LV_CTRL_NON_CHAR | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 3, SQ2LV_CTRL_NON_CHAR | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 3, \
+     SQ2LV_CTRL_NON_CHAR | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 3, SQ2LV_CTRL_NON_CHAR | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 3, SQ2LV_CTRL_NON_CHAR | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 3, SQ2LV_CTRL_NON_CHAR | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 3, SQ2LV_CTRL_NON_CHAR | 3, SQ2LV_CTRL_NON_CHAR | 3, \
+-    SQ2LV_CTRL_NON_CHAR | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 3, SQ2LV_CTRL_NON_CHAR | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 3, SQ2LV_CTRL_NON_CHAR | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 3, SQ2LV_CTRL_NON_CHAR | 3, SQ2LV_CTRL_NON_CHAR | 3, SQ2LV_CTRL_NON_CHAR | 3 \
++    SQ2LV_CTRL_NON_CHAR | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 3, SQ2LV_CTRL_NON_CHAR | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 3, SQ2LV_CTRL_NON_CHAR | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 3, SQ2LV_CTRL_NON_CHAR | 3, SQ2LV_CTRL_NON_CHAR | 3, SQ2LV_CTRL_NON_CHAR | 3, SQ2LV_CTRL_NON_CHAR | LV_BUTTONMATRIX_CTRL_NO_REPEAT | 3 \
+ };
+ 
+ static const uint32_t num_modifiers_actions_terminal_us = 2;
+@@ -314,7 +314,7 @@
+     6, 7, 8, 9, 10, 11, \
+     12, 13, 14, 15, 16, 17, \
+     18, 19, 20, 21, 22, 23, \
+-    -1, 24, 25, 26, 27, 28 \
++    -1, 24, 25, 26, 27, 28, -1 \
+ };
+ 
+ static const int scancode_nums_actions_terminal_us[] = { \
+@@ -322,7 +322,7 @@
+     1, 1, 1, 1, 1, 1, \
+     1, 1, 1, 1, 1, 1, \
+     1, 1, 1, 1, 1, 1, \
+-    0, 1, 1, 1, 1, 1 \
++    0, 1, 1, 1, 1, 1, 0 \
+ };
+ 
+ /* Layer array */
+--- a/shared/indev.c
++++ b/shared/indev.c
+@@ -664,9 +664,37 @@
+ }
+ 
+ 
++/**
++ * Orchard: the device numbers of the event nodes libinput has open, so that a
++ * second "add" for a node (a scan racing its event, `udevadm trigger`) never
++ * opens it twice. A node leaves the list with its "remove" event.
++ */
++#define ORCHARD_MAX_ATTACHED 64
++static dev_t orchard_attached[ORCHARD_MAX_ATTACHED];
++static int orchard_num_attached;
++
++static bool orchard_is_attached(dev_t devnum) {
++    for (int i = 0; i < orchard_num_attached; i++)
++        if (orchard_attached[i] == devnum)
++            return true;
++    return false;
++}
++
++static void orchard_forget_attached(dev_t devnum) {
++    for (int i = 0; i < orchard_num_attached; i++)
++        if (orchard_attached[i] == devnum) {
++            orchard_attached[i] = orchard_attached[--orchard_num_attached];
++            return;
++        }
++}
++
+ static void attach_input_device(struct udev_device* device) {
+     const char* node = udev_device_get_devnode(device);
+ 
++    dev_t devnum = udev_device_get_devnum(device);
++    if (orchard_is_attached(devnum))
++        return;
++
+     enum input_device_type type = identify_input_device(device);
+     switch (type) {
+     case BBX_INDEV_NONE:
+@@ -723,6 +751,9 @@
+         return;
+     }
+ 
++    if (orchard_num_attached < ORCHARD_MAX_ATTACHED)
++        orchard_attached[orchard_num_attached++] = devnum;
++
+     static_assert(sizeof(type) <= sizeof(void*));
+     libinput_device_set_user_data(dev, (void*) type);
+ 
+@@ -776,10 +807,14 @@
+         const char *action = udev_device_get_action(device);
+         const char *devnode = udev_device_get_devnode(device);
+ 
+-        if (strcmp(action, "add") != 0)
++        if (!devnode || strncmp(devnode, "/dev/input/event", sizeof("/dev/input/event") - 1) != 0)
+             goto skip;
+ 
+-        if (!devnode || strncmp(devnode, "/dev/input/event", sizeof("/dev/input/event") - 1) != 0)
++        /* Orchard: libinput closes a removed device itself; its node may come back as another device */
++        if (strcmp(action, "remove") == 0)
++            orchard_forget_attached(udev_device_get_devnum(device));
++
++        if (strcmp(action, "add") != 0)
+             goto skip;
+ 
+         attach_input_device(device);
+@@ -829,6 +864,12 @@
+     if (udev_monitor_filter_update(monitor) != 0)
+         bbx_log(BBX_LOG_LEVEL_WARNING, "Could not update a filter for udev monitor");
+ 
++    /* Orchard: without this the monitor's socket joins no group and no device added later
++       (a touchscreen whose firmware loads after boot) is ever seen. Before the scan below,
++       so that nothing appearing during it is missed. */
++    if (udev_monitor_enable_receiving(monitor) != 0)
++        bbx_log(BBX_LOG_LEVEL_ERROR, "Could not enable receiving for udev monitor");
++
+ #ifndef BBX_APP_BUFFYBOARD
+     struct xkb_context *context_xkb = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
+     if (!context_xkb) {

@@ -31,6 +31,7 @@ status = "supported"
 tested_by = ["brkosebay"]
 
 # States: working, untested, missing, none (features.toml).
+# Power off: untested; the D2365 PMIC cuts the power as iPadOS does (linux#402, shared s800x-ipad5.dtsi), with the sequence and driver the iPad 6 uses; on external power the iPad restarts into iBoot's charging mode instead.
 [features]
 # Display DART/SMMU pattern CRC and imported-plane scanout verified on J71t.
 display = "working"
@@ -47,6 +48,7 @@ storage_read = "working" # NVMe reads, no timeouts (#28)
 storage_write = "working" # orchard install from DFU, then cold and warm boots (#118, #124)
 wifi = "working" # WPA, DHCP, ping (#28); after every wake (#168)
 bluetooth_input = "working" # DualShock 4 in games (omarchy-a#65)
+smart_connector = "none"
 bluetooth_audio = "untested" # plays, but cut out and was choppy in the last test; Berkay is looking into it (2026-11-19)
 cellular = "none"
 battery = "working" # 85 %, 4.109 V, -161 mA (#28)
@@ -59,5 +61,6 @@ usb_network = "working"
 usb_host = "working"
 audio_output = "working"
 audio_input = "working" # built-in microphones; Berkay, 2026-11-19
+vibration = "none"
 camera = "missing"
 video_decode_hevc = "working"

@@ -1,8 +1,10 @@
 """install_device.py: the storage fence, and writing orchard's platform layer into a new root."""
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -65,25 +67,29 @@ class PlatformLayer(unittest.TestCase):
                                     'usr/lib/modules/6.18-orchard/dtb/t8010-j71b.dtb': b'dtb',
                                     'usr/lib/firmware/regulatory.db': b'regdb',
                                     'usr/share/alsa/ucm2/Orchard/j71b/HiFi.conf': b'ucm',
+                                    'usr/share/alsa/cards/simple-card.conf': b'alsa',
                                     'usr/share/wireplumber/wireplumber.conf.d/50-orchard.conf': b'wp'})
-        self.assertEqual(D.install_layer(path, self.root, **receipt), 5)
+        self.assertEqual(D.install_layer(path, self.root, **receipt), 6)
         self.assertEqual((self.root / 'usr/lib/modules/6.18-orchard/vmlinuz').read_bytes(), b'kernel')
         self.assertEqual((self.root / 'usr/lib/firmware/brcm.bin').read_bytes(), b'distro firmware')
         self.assertEqual(D.kernel_version(self.root), '6.18-orchard')
         self.assertEqual((self.root / 'usr/share/alsa/ucm2/Orchard/j71b/HiFi.conf').read_bytes(), b'ucm')
+        self.assertEqual((self.root / 'usr/share/alsa/cards/simple-card.conf').read_bytes(), b'alsa')
         self.assertEqual((self.root / 'usr/share/wireplumber/wireplumber.conf.d/50-orchard.conf').read_bytes(),
                          b'wp')
 
     def test_executables_keep_their_exec_bit_and_nothing_more(self):
         path = self.work / 'layer.tar.gz'
-        expanded, _ = platform.write({'usr/lib/orchard/a-script': (b'#!/bin/sh\n', 0o755),
+        expanded, _ = platform.write({'usr/bin/orchard-keyboard': (b'#!/bin/sh\n', 0o755),
+                                      'usr/bin/orchard-pair': (b'#!/bin/sh\n', 0o755),
                                       'usr/lib/systemd/system/a-service.service': (b'[Unit]\n', 0o644),
                                       'usr/lib/orchard/setuid': (b'x', 0o4755)}, path)
         data = path.read_bytes()
         D.install_layer(path, self.root, size=len(data), sha256=hashlib.sha256(data).hexdigest(),
                         expanded_limit=expanded)
         mode = lambda name: (self.root / name).stat().st_mode & 0o7777
-        self.assertEqual(mode('usr/lib/orchard/a-script'), 0o755)
+        self.assertEqual(mode('usr/bin/orchard-keyboard'), 0o755)
+        self.assertEqual(mode('usr/bin/orchard-pair'), 0o755)
         self.assertEqual(mode('usr/lib/systemd/system/a-service.service'), 0o644)
         self.assertEqual(mode('usr/lib/orchard/setuid'), 0o755)
 
@@ -93,10 +99,28 @@ class PlatformLayer(unittest.TestCase):
             D.install_layer(path, self.root, **receipt)
         self.assertEqual((self.root / 'usr/lib/firmware/brcm.bin').read_bytes(), b'distro firmware')
 
-    def test_only_files_under_usr_lib_and_only_the_planned_bytes(self):
-        path, receipt = self.layer({'etc/passwd': b'root::0:0::/:/bin/sh'})
-        with self.assertRaisesRegex(D.InstallError, 'only files under /usr/lib'):
-            D.install_layer(path, self.root, **receipt)
+    def test_unowned_paths_are_refused(self):
+        for name in ('etc/passwd', 'usr/bin/other', 'usr/bin/orchard-', 'usr/bin/orchard-x/y',
+                     'usr/share/alsa/cards/README',
+                     'usr/share/alsa/cards/subdir/card.conf', 'usr/share/alsa/cards/.conf'):
+            with self.subTest(name=name):
+                path, receipt = self.layer({name: b'not a platform file'})
+                with self.assertRaises(D.InstallError) as caught:
+                    D.install_layer(path, self.root, **receipt)
+                self.assertEqual(caught.exception.code, 'unsafe-archive')
+                self.assertFalse((self.root / name).exists())
+
+    def test_every_system_default_is_a_platform_layer_path(self):
+        # What the platform layer's producer takes from system/defaults, the
+        # installer must accept: a new orchard command must not stop installs.
+        defaults = Path(__file__).resolve().parents[1] / 'system/defaults'
+        names = [path.relative_to(defaults).as_posix() for path in defaults.rglob('*') if path.is_file()]
+        self.assertIn('usr/bin/orchard-keyboard', names)
+        for name in names:
+            with self.subTest(name=name):
+                self.assertTrue(D.platform_layer_path(name))
+
+    def test_only_the_planned_bytes(self):
         path, receipt = self.layer({'usr/lib/modules/x/vmlinuz': b'kernel'})
         with self.assertRaises(D.InstallError) as caught:
             D.install_layer(path, self.root, **{**receipt, 'sha256': '0' * 64})
@@ -160,6 +184,64 @@ class BootEntries(unittest.TestCase):
         self.script('sync')
         self.assertEqual((self.boot / 'omarchy-4d6c1a2b/7.3-orchard/splash').read_bytes(), b'OSPL-image')
 
+    def extra(self, name, data):
+        (self.root / 'etc/orchard/initrd.d').mkdir(parents=True, exist_ok=True)
+        (self.root / 'etc/orchard/initrd.d' / name).write_bytes(data)
+
+    def test_an_empty_or_missing_initrd_d_changes_nothing(self):
+        self.kernel('7.3-orchard')
+        self.script('sync')
+        conf = self.boot / 'loader/entries/omarchy-4d6c1a2b-7.3-orchard.conf'
+        before = conf.read_text()
+        (self.root / 'etc/orchard/initrd.d').mkdir()
+        self.script('sync')
+        self.assertEqual(conf.read_text(), before)
+        self.assertEqual(sorted(p.name for p in (self.boot / 'omarchy-4d6c1a2b/7.3-orchard').iterdir()),
+                         ['initrd', 'linux', 't8010-j71b.dtb'])
+
+    def test_extra_initrd_parts_follow_the_kernels_initrd_in_every_entry(self):
+        self.kernel('7.3-orchard')
+        self.kernel('7.4-orchard')
+        self.extra('50-wifi.cpio.gz', b'\x1f\x8b wifi')
+        self.extra('10-net.cpio', b'070701 net')
+        self.extra('README', b'notes')                      # neither cpio nor compressed: left out
+        self.extra('.hidden.img', b'\x1f\x8b')
+        output = self.script('sync')
+        self.assertIn('left out', output)
+        self.assertIn('README', output)
+        for version in ('7.3-orchard', '7.4-orchard'):
+            lines = (self.boot / f'loader/entries/omarchy-4d6c1a2b-{version}.conf').read_text().splitlines()
+            self.assertEqual([line for line in lines if line.startswith('initrd ')], [
+                f'initrd /omarchy-4d6c1a2b/{version}/initrd',
+                f'initrd /omarchy-4d6c1a2b/{version}/initrd.d/10-net.cpio',
+                f'initrd /omarchy-4d6c1a2b/{version}/initrd.d/50-wifi.cpio.gz'])
+            self.assertEqual(lines[4:7], [line for line in lines if line.startswith('initrd ')])
+            parts = self.boot / f'omarchy-4d6c1a2b/{version}/initrd.d'
+            self.assertEqual(sorted(p.name for p in parts.iterdir()), ['10-net.cpio', '50-wifi.cpio.gz'])
+            # Each part starts at a multiple of 4 bytes of the concatenation, padded with zeros.
+            initrd = (self.boot / f'omarchy-4d6c1a2b/{version}/initrd').read_bytes()
+            net = (parts / '10-net.cpio').read_bytes()
+            wifi = (parts / '50-wifi.cpio.gz').read_bytes()
+            self.assertEqual((len(initrd), len(net)), (18, 12))
+            self.assertEqual(net, bytes(2) + b'070701 net')
+            self.assertEqual(wifi, bytes(2) + b'\x1f\x8b wifi')
+
+    def test_a_removed_part_leaves_every_entry_and_the_boot_partition(self):
+        self.kernel('7.3-orchard')
+        self.extra('10-net.cpio.gz', b'\x1f\x8b net')
+        self.extra('50-wifi.cpio.gz', b'\x1f\x8b wifi')
+        self.script('sync')
+        conf = self.boot / 'loader/entries/omarchy-4d6c1a2b-7.3-orchard.conf'
+        parts = self.boot / 'omarchy-4d6c1a2b/7.3-orchard/initrd.d'
+        (self.root / 'etc/orchard/initrd.d/10-net.cpio.gz').unlink()
+        self.script('sync')
+        self.assertNotIn('10-net', conf.read_text())
+        self.assertEqual([p.name for p in parts.iterdir()], ['50-wifi.cpio.gz'])
+        shutil.rmtree(self.root / 'etc/orchard/initrd.d')
+        self.script('sync')
+        self.assertFalse(parts.exists())
+        self.assertEqual(conf.read_text().count('initrd '), 1)
+
     def test_a_32_bit_zimage_is_an_arm_entry(self):
         self.kernel('6.12', image=bytes(0x24) + b'\x18\x28\x6f\x01' + bytes(16))
         self.script('sync')
@@ -184,6 +266,63 @@ class BootEntries(unittest.TestCase):
                                           'omarchy-99999999-7.3-orchard.conf'])
         self.assertFalse((self.boot / 'omarchy-4d6c1a2b/7.3-orchard').exists())
         self.assertEqual((self.boot / 'omarchy-99999999/7.3-orchard/linux').read_bytes(), b'theirs')
+
+    def dtb(self, *compatibles, nop=False):
+        """A flattened device tree whose root has these compatibles, after other properties."""
+        strings = b'#address-cells\0model\0compatible\0'
+        def prop(value, name):
+            return struct.pack('>III', 3, len(value), name) + value + b'\0' * (-len(value) % 4)
+        body = struct.pack('>I', 1) + b'\0' * 4 + prop(struct.pack('>I', 2), 0) + prop(b'Apple iPad\0', 15)
+        body += struct.pack('>I', 4) if nop else b''
+        body += prop(b''.join(c.encode() + b'\0' for c in compatibles), 21)
+        body += struct.pack('>I', 1) + b'cpus\0\0\0\0' + struct.pack('>III', 2, 2, 9)
+        header = struct.pack('>10I', 0xd00dfeed, 40 + len(body) + len(strings), 40, 40 + len(body), 40, 17, 16, 0,
+                             len(strings), len(body))
+        return header + body + strings
+
+    def screens(self, *entries):
+        path = self.root / 'usr/lib/orchard/screens.json'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({'schema': 1, 'units': 'scale: pixels per point, of a panel', 'screens': list(entries)},
+                                   indent=1) + '\n')
+
+    def options(self):
+        conf = (self.boot / 'loader/entries/omarchy-4d6c1a2b-7.3-orchard.conf').read_text()
+        return next(line for line in conf.splitlines() if line.startswith('options ')).removeprefix('options ')
+
+    def test_a_screen_of_scale_two_or_more_gets_the_large_console_font(self):
+        source = self.kernel('7.3-orchard')
+        (source / 'dtb/t8010-j71b.dtb').write_bytes(self.dtb('apple,j71b', 'apple,t8010', 'apple,arm-platform', nop=True))
+        self.screens({'compatible': 'apple,d22', 'scale': 3, 'width': 1125, 'height': 2436,
+                      'notch': {'left': 226, 'right': 911, 'bottom': 90}, 'outline': 'M0 0 L1 0 Z'},
+                     {'compatible': 'apple,j71b', 'scale': 2, 'width': 1536, 'height': 2048})
+        self.script('sync')
+        self.assertEqual(self.options(), f'root=PARTUUID={PARTUUID} rw rootwait fbcon=font:TER16x32')
+        # Again: one font, and the system's own options keep theirs.
+        self.script('sync')
+        self.assertEqual(self.options(), f'root=PARTUUID={PARTUUID} rw rootwait fbcon=font:TER16x32')
+        self.assertNotIn('fbcon', (self.root / D.BOOT_CONFIG).read_text())
+
+    def test_a_scale_one_unknown_or_chosen_font_keeps_the_options(self):
+        source = self.kernel('7.3-orchard')
+        dtb = source / 'dtb/t8010-j71b.dtb'
+        plain = f'root=PARTUUID={PARTUUID} rw rootwait'
+        self.script('sync')                                    # no screens.json, no device tree
+        self.assertEqual(self.options(), plain)
+        self.screens({'compatible': 'apple,j71b', 'scale': 1})
+        dtb.write_bytes(self.dtb('apple,j71b', 'apple,t8010'))
+        self.script('sync')
+        self.assertEqual(self.options(), plain)
+        self.screens({'compatible': 'apple,j72b', 'scale': 2})  # another board's screen
+        self.script('sync')
+        self.assertEqual(self.options(), plain)
+        self.screens({'compatible': 'apple,t8010', 'scale': 2.5})  # by the chip's compatible too, any number
+        self.script('sync')
+        self.assertEqual(self.options(), plain + ' fbcon=font:TER16x32')
+        config = self.root / D.BOOT_CONFIG
+        config.write_text(config.read_text().replace('rootwait', 'rootwait fbcon=font:VGA8x16'))
+        self.script('sync')
+        self.assertEqual(self.options(), plain + ' fbcon=font:VGA8x16')
 
     def test_a_kernel_without_the_board_dtb_gets_no_entry(self):
         source = self.kernel('7.3-orchard')
@@ -290,6 +429,81 @@ class RemoveOldEntries(unittest.TestCase):
             self.assertEqual(D.remove_old_entries(boot, {'new-root'}), ['other.conf'])
             self.assertTrue(elsewhere.exists())
             self.assertTrue((boot / 'shared/linux').exists())
+
+
+class KernelPackageRecord(unittest.TestCase):
+    """orchard#404: the installed system says which kernel package it got, next to its release."""
+
+    def root(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        root = Path(work.name)
+        (root / 'etc/orchard').mkdir(parents=True)
+        (root / 'etc/orchard/release.json').write_text('{"protocol": 1, "release": "0.5.0"}')
+        return root
+
+    def test_pacman_names_the_package_that_owns_the_kernel(self):
+        root = self.root()
+        local = root / 'var/lib/pacman/local'
+        for name, version, files in (('bash', '5.2-1', 'usr/bin/bash'),
+                                     ('linux-orchard-dev-apple-16k', '20261213.0949-1',
+                                      'usr/lib/modules/7.0.0-orchard/\nusr/lib/modules/7.0.0-orchard/vmlinuz')):
+            entry = local / f'{name}-{version}'
+            entry.mkdir(parents=True)
+            (entry / 'desc').write_text(f'%NAME%\n{name}\n\n%VERSION%\n{version}\n\n%ARCH%\naarch64\n\n')
+            (entry / 'files').write_text(f'%FILES%\nusr/\n{files}\n\n')
+        package = {'name': 'linux-orchard-dev-apple-16k', 'version': '20261213.0949-1'}
+        self.assertEqual(D.record_kernel_package(root, '7.0.0-orchard'), package)
+        self.assertEqual(json.loads((root / 'etc/orchard/release.json').read_text()),
+                         {'protocol': 1, 'release': '0.5.0', 'kernel_package': package})
+
+    def test_apk_names_the_package_that_owns_the_kernel(self):
+        root = self.root()
+        (root / 'lib/apk/db').mkdir(parents=True)
+        (root / 'lib/apk/db/installed').write_text(
+            'C:Q1x\nP:busybox\nV:1.37.0-r0\nF:bin\nR:busybox\n\n'
+            'C:Q1y\nP:linux-orchard-apple-16k\nV:0.4.0-r0\nF:usr/lib/modules/7.0.0-orchard\nR:vmlinuz\n\n')
+        self.assertEqual(D.record_kernel_package(root, '7.0.0-orchard'),
+                         {'name': 'linux-orchard-apple-16k', 'version': '0.4.0-r0'})
+
+    def test_dpkg_names_the_package_that_owns_the_kernel(self):
+        root = self.root()
+        info = root / 'var/lib/dpkg/info'
+        info.mkdir(parents=True)
+        (info / 'bash.list').write_text('/.\n/usr\n/usr/bin\n/usr/bin/bash\n')
+        (info / 'linux-orchard-dev-apple-16k.list').write_text(
+            '/.\n/usr\n/usr/lib/modules/7.0.0-orchard\n/usr/lib/modules/7.0.0-orchard/vmlinuz\n')
+        (info / 'linux-orchard-dev-apple-4k.list').write_text('/usr/lib/modules/7.0.0-orchard/vmlinuz\n')
+        (root / 'var/lib/dpkg/status').write_text(
+            'Package: bash\nStatus: install ok installed\nArchitecture: arm64\nVersion: 5.2.37-2\n\n'
+            'Package: linux-orchard-dev-apple-4k\nStatus: deinstall ok config-files\nVersion: 20261213.0949-1\n\n'
+            'Package: linux-orchard-dev-apple-16k\nStatus: install ok installed\nArchitecture: arm64\n'
+            'Version: 20261214.0605-1\nDescription: the kernel\n continued line\n')
+        self.assertEqual(D.record_kernel_package(root, '7.0.0-orchard'),
+                         {'name': 'linux-orchard-dev-apple-16k', 'version': '20261214.0605-1'})
+        self.assertIsNone(D.kernel_package(root, '7.1.0-orchard'))
+
+    def test_rpm_names_the_package_that_owns_the_kernel(self):
+        root = self.root()
+        (root / 'usr/bin').mkdir(parents=True)
+        (root / 'usr/bin/rpm').write_text('')
+        with patch.object(D, 'run', return_value=b'linux-orchard-dev-apple-16k 20261214.0605-1\n') as run:
+            self.assertEqual(D.record_kernel_package(root, '7.0.0-orchard'),
+                             {'name': 'linux-orchard-dev-apple-16k', 'version': '20261214.0605-1'})
+        # The root's own rpm reads its database: the installer has none.
+        run.assert_called_once_with('chroot', str(root), 'rpm', '-q', '--qf', '%{NAME} %{VERSION}-%{RELEASE}\\n',
+                                    '-f', '/usr/lib/modules/7.0.0-orchard/vmlinuz', timeout=120)
+        # Owned by no package (the layer's files went in): rpm fails, nothing is recorded.
+        with patch.object(D, 'run', side_effect=D.InstallError('command-failed', 'rpm: not owned')):
+            self.assertIsNone(D.kernel_package(root, '7.0.0-orchard'))
+
+    def test_the_layers_files_record_no_package_and_a_root_without_a_record_is_left_alone(self):
+        root = self.root()
+        self.assertIsNone(D.record_kernel_package(root, '7.0.0-orchard'))
+        self.assertIsNone(json.loads((root / 'etc/orchard/release.json').read_text())['kernel_package'])
+        (root / 'etc/orchard/release.json').unlink()
+        self.assertIsNone(D.record_kernel_package(root, '7.0.0-orchard'))
+        self.assertFalse((root / 'etc/orchard/release.json').exists())
 
 
 class Timezone(unittest.TestCase):

@@ -60,6 +60,11 @@ kernelcache before running `orchard fw build n42 --type peripheral --out ./firmw
 `orchard install`. Each local input must match the recipe hash. The restore
 version used for the bootloader is independent of the peripheral firmware.
 
+The recipe also assembles the VXD390 H.264 decoder's 40 KiB MTX image
+from the same decoded kernelcache and verifies its SHA-256 before
+installing it as `lib/firmware/apple/vxd390-fsa.bin`. It requires an
+Orchard tools release with the `vxd390-firmware-from-kernelcache@1` step.
+
 The touchscreen takes one complete HBPP DATA packet from the `C1F57,1`
 profile in N42.mtprops. The recipe checks the output hash and installs the
 64,340-byte packet as `apple/z2-n42.bin`. The kernel receives touch and
@@ -76,8 +81,9 @@ measured from its own IPSW. The kernel builds its device tree, but Orchard
 doesn't build or boot the N41 yet: its `boot.json` has no 8.4.1 (12H321)
 build and no keys for that build's iBSS, iBEC and DeviceTree, which the
 `ibss-m1n1` route needs, and its Wi-Fi, Bluetooth, touch and camera firmware
-live on the 8.4.1 system volume, a compressed disk image `orchard fw ls`
-cannot read at random from the IPSW, so their hashes have not been measured.
+live on the 8.4.1 system volume, an encrypted disk image for which no recipe
+carries the published key yet (`docs/firmware-recipes.md`, Published keys),
+so their hashes have not been measured.
 Once the keys are checked by decrypting each member (as for the N42) and a
 recipe pins that firmware, `devices/n41/device.toml` gets its `[kernel]`
 back.

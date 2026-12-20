@@ -5,8 +5,8 @@
 (`initrd`, see boot/initramfs/root), the DTB of every board of the platform
 (`dtb/`) and the modules. The regulatory database, the hardware defaults
 of `system/defaults` (vendor configuration, the sound cards' UCM profiles)
-and `usr/lib/orchard/screens.json` (the screens' rounded corners and notches)
-complete it, and
+and `usr/lib/orchard/screens.json` (the screens' scale, size, rounded corners
+and notches) complete it, and
 `usr/lib/orchard/platform.json` says what it is. The installer writes the
 layer into a root after the distro's root image, then writes the boot entry
 with the layer's `usr/lib/orchard/boot-entries`, which every later kernel
@@ -179,7 +179,9 @@ USB_MODULES = ('libcomposite', 'usb_f_ncm', 'usb_f_acm')
 # Where system/defaults may put files: vendor configuration under /usr/lib,
 # the boards' ALSA UCM profiles where alsa-lib looks for them, and WirePlumber
 # fragments where WirePlumber looks for them (it reads none under /usr/lib).
-DEFAULTS_UNDER = ('usr/lib/', 'usr/share/alsa/ucm2/', 'usr/share/wireplumber/')
+DEFAULTS_UNDER = ('usr/lib/', 'usr/share/alsa/ucm2/', 'usr/share/wireplumber/',
+                  # orchard's own commands, on every system's PATH (docs/keyboards.md).
+                  'usr/bin/orchard-')
 
 
 def boards(platform, hardware=None):
@@ -306,10 +308,12 @@ def outline_notch(outline, width, height):
 
 
 def screens(hardware, board_dtbs):
-    """usr/lib/orchard/screens.json: the screen shape of every board of the platform that
-    Apple gives one for (devices/<board>/screen.json, from tools/catalog/generate screens),
-    under its device tree compatible, for any distribution's desktop. A board without an
-    entry has a plain rectangular screen."""
+    """usr/lib/orchard/screens.json: the screen of every board of the platform that Apple's
+    data describes (devices/<board>/screen.json, from tools/catalog/generate screens), under
+    its device tree compatible, for any distribution's desktop and the boot entries' console
+    font: its scale, the panel's pixels and real pixels per point where Apple gives them,
+    and its rounded corners and notch. An entry without corner_radius or outline is a plain
+    rectangle. Every board with a screen has one; the Apple TVs have none."""
     entries = []
     for board in sorted(board_dtbs):
         path = Path(hardware) / 'devices' / board / 'screen.json'
@@ -319,20 +323,174 @@ def screens(hardware, board_dtbs):
         described = tomllib.loads((path.parent / 'device.toml').read_text())
         for compatible in described['device'].get('dt_compatible', []):
             entry = {'compatible': compatible, 'scale': screen['scale']}
-            entry.update({key: screen[key] for key in ('corner_radius', 'width', 'height', 'outline') if key in screen})
+            entry.update({key: screen[key] for key in ('artwork_scale', 'pixels_per_point', 'corner_radius', 'width', 'height', 'outline') if key in screen})
             notch = outline_notch(screen['outline'], screen['width'], screen['height']) if 'outline' in screen else None
             if notch:
                 entry['notch'] = notch
             entries.append(entry)
     document = {'schema': 1,
-                'units': 'corner_radius: points (times scale for physical pixels); width, height, '
+                'units': 'scale and pixels_per_point: physical pixels per point; '
+                         'corner_radius: points (times scale for physical pixels); width, height, '
                          'outline and notch: physical pixels of the panel held upright, y down',
                 'screens': sorted(entries, key=lambda entry: entry['compatible'])}
     return (json.dumps(document, indent=1) + '\n').encode()
 
 
-def files(bundle, platform, board_dtbs, *, busybox, hardware=None):
-    """(kernel release, {path: (data, mode)}) of PLATFORM's layer from a staged kernel BUNDLE."""
+def _block(text, start):
+    """The text between the brace at or after START and its matching brace."""
+    opening = text.index('{', start)
+    depth = 0
+    for index in range(opening, len(text)):
+        depth += {'{': 1, '}': -1}.get(text[index], 0)
+        if depth == 0:
+            return text[opening + 1:index]
+    raise ValueError('Unbalanced braces in a UCM profile')
+
+
+# The software volume orchard gives speakers that have no hardware one (docs/buttons.md): the
+# control of a softvol PCM in the speaker card's ALSA default device, with alsa-lib's own
+# softvol settings (orchard-buttons.c creates the control the same way).
+SOFTWARE_VOLUME = 'Speaker Software Playback Volume'
+SOFTWARE_VOLUME_MAX = 255
+# alsa-lib's card names are the kernel's short names, at most 31 characters.
+CARD_NAME_MAX = 31
+
+
+def speakers(system):
+    """The playback volume of every speaker card, as (driver, card long name, control, highest
+    value, PCM device or None) rows, from SYSTEM (orchard's system/): the UCM profiles of its
+    defaults, and speakers.toml for the cards that no profile describes. A speaker
+    device's hardware volume is its "Master Playback Volume" where it sets one, else its other
+    "... Playback Volume" controls, at the value the profile sets; amplifier gains ("Left
+    Speaker Volume") are no volume. A card whose speakers have none gets the software volume
+    (SOFTWARE_VOLUME, 0 dB at its highest value) on the device its profile plays them on."""
+    ucm = Path(system) / 'defaults/usr/share/alsa/ucm2'
+    rows = set()
+    for card in sorted((ucm / 'conf.d').glob('*/*.conf')):
+        driver, longname = card.parent.name, card.stem
+        hardware, devices = set(), set()
+        for reference in re.findall(r'File\s+"(/[^"]+)"', card.read_text()):
+            profile = (ucm / reference.lstrip('/')).read_text()
+            for device in re.finditer(r'SectionDevice\."(Speaker[^"]*)"', profile):
+                body = _block(profile, device.end())
+                enable = re.search(r'EnableSequence\s*\[(.*?)\]', body, re.S)
+                controls = re.findall(r"cset\s+\"name='([^']*Playback Volume)'\s+(\d+)\"", enable.group(1) if enable else '')
+                master = [(name, value) for name, value in controls if name == 'Master Playback Volume']
+                hardware.update((name, int(value)) for name, value in master or controls)
+                # A device split off by a UCM macro names no PCM of its own; its plain twin does.
+                devices.update(int(number) for number in re.findall(r'PlaybackPCM\s+"hw:\$\{CardId\},(\d+)"', body))
+        rows.update((driver, longname, name, value, None) for name, value in hardware)
+        if devices and not hardware:
+            if len(devices) != 1:
+                raise ValueError(f'{card.name}: the speakers play on several PCMs {sorted(devices)}')
+            if len(longname) > CARD_NAME_MAX:
+                raise ValueError(f'{card.name}: alsa-lib knows the card by its short name, at most '
+                                 f'{CARD_NAME_MAX} characters')
+            rows.add((driver, longname, SOFTWARE_VOLUME, SOFTWARE_VOLUME_MAX, devices.pop()))
+    profiled = {(row[0], row[1]) for row in rows}
+    for card in tomllib.loads((Path(system) / 'speakers.toml').read_text())['card']:
+        driver, longname = card['driver'], card['name']
+        if (driver, longname) in profiled:
+            raise ValueError(f'speakers.toml: {longname} has a UCM profile, which says its volume')
+        if ('volume' in card) == ('pcm' in card):
+            raise ValueError(f'speakers.toml: {longname} needs either volume or pcm')
+        if 'pcm' in card:
+            if len(longname) > CARD_NAME_MAX:
+                raise ValueError(f'speakers.toml: {longname}: alsa-lib knows the card by its short name, '
+                                 f'at most {CARD_NAME_MAX} characters')
+            rows.add((driver, longname, SOFTWARE_VOLUME, SOFTWARE_VOLUME_MAX, int(card['pcm'])))
+        else:
+            rows.update((driver, longname, name, int(value), None) for name, value in card['volume'].items())
+    return sorted(rows)
+
+
+def speaker_volume(system):
+    """usr/lib/orchard/speaker-volume: every speaker card's playback volume control
+    (speakers()), for orchard-buttons. One line per control: the card's driver and long name
+    (the conf.d path alsa-lib finds the profile by), the control and its highest value, the
+    most the volume keys give the speakers, and "software" for the software volume, which
+    orchard-buttons creates where nothing has played yet."""
+    head = ('# The speakers\' playback volume (producers/platform_layer.py, from the UCM profiles\n'
+            '# and system/speakers.toml):\n'
+            '# driver, card long name, control, highest value, "software" for a softvol control;\n'
+            '# tab-separated.\n')
+    lines = [f'{driver}\t{longname}\t{name}\t{value}' + ('\tsoftware' if device is not None else '') + '\n'
+             for driver, longname, name, value, device in speakers(system)]
+    return (head + ''.join(lines)).encode()
+
+
+def software_volume_cards(system):
+    """{usr/share/alsa/cards/DRIVER.conf: text}: the software volume in the ALSA default device
+    of every speaker card without a hardware one (speakers()). alsa-lib reads DRIVER.conf for
+    each card of the driver (alsa.conf's load_for_all_cards) and opens a card's "default" as
+    the file's DRIVER.pcm.default: here plug, then softvol, then the speakers' PCM. A card of
+    the driver not named here keeps alsa-lib's own default (plughw). A sound server is not
+    affected: PipeWire opens the speakers through the UCM profile, past this device, and the
+    default it installs for plain ALSA programs (pipewire-alsa) replaces alsa-lib's."""
+    cards = {}
+    for driver, longname, name, _value, device in speakers(system):
+        if device is not None:
+            cards.setdefault(driver, []).append((longname, device))
+    result = {}
+    for driver, entries in sorted(cards.items()):
+        text = [
+            f'# The software volume of the {driver} speaker cards (docs/buttons.md), written by\n',
+            '# producers/platform_layer.py from orchard\'s UCM profiles and system/speakers.toml:\n',
+            '# their speakers have no hardware volume, so a card\'s default device plays through\n',
+            '# a softvol control',
+            f' ("{SOFTWARE_VOLUME}"), which the volume keys step on a console.\n',
+            '# PipeWire plays past it (UCM opens the speakers directly), and its own default\n',
+            '# device (pipewire-alsa) replaces this one, so under PipeWire its volume is in charge.\n',
+            '\n',
+            f'{driver}.pcm.!default {{\n',
+            '\t@args [ CARD ]\n',
+            '\t@args.CARD {\n\t\ttype string\n\t}\n',
+            '\ttype empty\n',
+            '\tslave.pcm {\n',
+            '\t\t@func refer\n',
+            '\t\tname {\n',
+            '\t\t\t@func concat\n',
+            '\t\t\tstrings [\n',
+            f'\t\t\t\t"cards.{driver}.orchard_speakers."\n',
+            '\t\t\t\t{\n\t\t\t\t\t@func card_name\n\t\t\t\t\tcard $CARD\n\t\t\t\t}\n',
+            '\t\t\t\t":CARD=" $CARD\n',
+            '\t\t\t]\n',
+            '\t\t}\n',
+            '\t\t# Any other card of the driver: alsa-lib\'s own default.\n',
+            '\t\tdefault {\n\t\t\ttype plug\n\t\t\tslave.pcm {\n\t\t\t\ttype hw\n\t\t\t\tcard $CARD\n\t\t\t}\n\t\t}\n',
+            '\t}\n',
+            '}\n',
+        ]
+        for longname, device in sorted(entries):
+            text += [
+                '\n',
+                f'{driver}.orchard_speakers."{longname}" {{\n',
+                '\t@args [ CARD ]\n',
+                '\t@args.CARD {\n\t\ttype string\n\t}\n',
+                '\ttype plug\n',
+                '\tslave.pcm {\n',
+                '\t\ttype softvol\n',
+                f'\t\tslave.pcm {{\n\t\t\ttype hw\n\t\t\tcard $CARD\n\t\t\tdevice {device}\n\t\t}}\n',
+                f'\t\tcontrol {{\n\t\t\tname "{SOFTWARE_VOLUME}"\n\t\t\tcard $CARD\n\t\t\tcount 2\n\t\t}}\n',
+                '\t\tmin_dB -51.0\n',
+                '\t\tmax_dB 0.0\n',
+                f'\t\tresolution {SOFTWARE_VOLUME_MAX + 1}\n',
+                '\t}\n',
+                '}\n',
+            ]
+        result[f'usr/share/alsa/cards/{driver}.conf'] = ''.join(text).encode()
+    return result
+
+
+def files(bundle, platform, board_dtbs, *, busybox, hardware=None, buttons=None, keyboard=None,
+          smart_connector=None):
+    """(kernel release, {path: (data, mode)}) of PLATFORM's layer from a staged kernel BUNDLE.
+
+    BUTTONS is orchard's static orchard-buttons (docs/buttons.md) of the platform's architecture;
+    without it the layer has no button service, as from tools published before it. KEYBOARD is
+    orchard's static buffyboard, the console's touch keyboard (docs/keyboards.md), and
+    SMART_CONNECTOR orchard-smart-connector, the Smart Connector's keyboard cases
+    (docs/keyboards.md), the same way."""
     hardware = Path(hardware or ROOT)
     described = descriptor(hardware, sorted(board_dtbs)[0])
     bundle = Path(bundle)
@@ -359,6 +517,24 @@ def files(bundle, platform, board_dtbs, *, busybox, hardware=None):
                                  f'/usr/share/wireplumber: {name}')
             result[name] = (path.read_bytes(), 0o755 if path.stat().st_mode & 0o111 else 0o644)
     result['usr/lib/orchard/screens.json'] = (screens(hardware, board_dtbs), 0o644)
+    result['usr/lib/orchard/speaker-volume'] = (speaker_volume(hardware / 'system'), 0o644)
+    for name, data in software_volume_cards(hardware / 'system').items():
+        result[name] = (data, 0o644)
+    if buttons is not None:
+        data = Path(buttons).read_bytes()
+        if elf_architecture(data) != described['arch']:
+            raise ValueError(f'orchard-buttons is not of the {described["arch"]} platform {platform}')
+        result['usr/lib/orchard/orchard-buttons'] = (data, 0o755)
+    if keyboard is not None:
+        data = Path(keyboard).read_bytes()
+        if elf_architecture(data) != described['arch']:
+            raise ValueError(f'buffyboard is not of the {described["arch"]} platform {platform}')
+        result['usr/lib/orchard/buffyboard'] = (data, 0o755)
+    if smart_connector is not None:
+        data = Path(smart_connector).read_bytes()
+        if elf_architecture(data) != described['arch']:
+            raise ValueError(f'orchard-smart-connector is not of the {described["arch"]} platform {platform}')
+        result['usr/lib/orchard/orchard-smart-connector'] = (data, 0o755)
     # One implementation of the entries, for the installer and every later kernel update.
     result['usr/lib/orchard/boot-entries'] = ((hardware / 'boot/initramfs/install/boot-entries').read_bytes(), 0o755)
     description = {'schema': SCHEMA, 'platform': platform, 'kernel_release': release,
@@ -388,11 +564,13 @@ def write(layer, output):
 
 
 def build(platform, output_directory, *, hardware=None, cache=None, bundle=None, busybox=None,
-          root_architecture=None):
+          root_architecture=None, buttons=None, keyboard=None, smart_connector=None):
     """PLATFORM's layer as OUTPUT_DIRECTORY/platform-PLATFORM.tar.gz, plus its receipt.
 
     BUNDLE is a staged kernel bundle and BUSYBOX orchard's static BusyBox;
-    without them they are built or reused from the cache.
+    without them they are built or reused from the cache. BUTTONS is
+    orchard-buttons, KEYBOARD buffyboard and SMART_CONNECTOR orchard-smart-connector,
+    by default those beside BUSYBOX in its tools directory where they are there.
     """
     board_dtbs = boards(platform, hardware)
     if root_architecture is not None:
@@ -404,7 +582,14 @@ def build(platform, output_directory, *, hardware=None, cache=None, bundle=None,
     if root_architecture is not None:
         if elf_architecture(busybox.read_bytes()) != root_architecture:
             raise ValueError('Platform initrd BusyBox differs from the root architecture')
-    release, layer = files(bundle, platform, board_dtbs, busybox=busybox, hardware=hardware)
+    if buttons is None and (busybox.parent / 'orchard-buttons').is_file():
+        buttons = busybox.parent / 'orchard-buttons'
+    if keyboard is None and (busybox.parent / 'buffyboard').is_file():
+        keyboard = busybox.parent / 'buffyboard'
+    if smart_connector is None and (busybox.parent / 'orchard-smart-connector').is_file():
+        smart_connector = busybox.parent / 'orchard-smart-connector'
+    release, layer = files(bundle, platform, board_dtbs, busybox=busybox, hardware=hardware, buttons=buttons,
+                           keyboard=keyboard, smart_connector=smart_connector)
     output = Path(output_directory) / f'platform-{platform}.tar.gz'
     expanded, members = write(layer, output)
     receipt = {'file': output.name, 'bytes': output.stat().st_size, 'sha256': sha(output),
@@ -422,13 +607,20 @@ def main():
     parser.add_argument('--output', type=Path, required=True, help='directory for the layer')
     parser.add_argument('--kernel-dir', type=Path, help='a staged kernel bundle (default: build or reuse it)')
     parser.add_argument('--busybox', type=Path, help="orchard's static BusyBox (default: build or reuse it)")
+    parser.add_argument('--buttons', type=Path,
+                        help="orchard's static orchard-buttons (default: the one beside --busybox, where it is)")
+    parser.add_argument('--keyboard', type=Path,
+                        help="orchard's static buffyboard (default: the one beside --busybox, where it is)")
+    parser.add_argument('--smart-connector', type=Path,
+                        help="orchard's static orchard-smart-connector (default: the one beside --busybox, where it is)")
     parser.add_argument('--receipt', type=Path, help="also write the layer's receipt (JSON) here")
     parser.add_argument('--root-architecture', choices=('arm', 'arm64'),
                         help='require the platform to match this root architecture')
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     receipt = build(args.platform, args.output, bundle=args.kernel_dir, busybox=args.busybox,
-                    root_architecture=args.root_architecture)
+                    root_architecture=args.root_architecture, buttons=args.buttons,
+                    keyboard=args.keyboard, smart_connector=args.smart_connector)
     if args.receipt:
         args.receipt.write_text(json.dumps(receipt, indent=2, sort_keys=True) + '\n')
     print(json.dumps(receipt, indent=2))

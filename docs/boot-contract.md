@@ -19,8 +19,8 @@ ext4 partition, launcher kernel, `switch_root`). Old installs are not migrated.
 | Part | Does | Never does |
 |---|---|---|
 | Bootloader (m1n1 + host) | Reads the boot partition, lists the entries, loads the chosen entry's kernel, initrd and DTB, applies the ADT fill-ins, boots | Mount or read a root filesystem, write to storage |
-| Installer | Creates the boot partition once; creates a root partition per system; unpacks the system's root image into it and installs orchard's kernel package from the Orchard package repository with the root's package manager (or the platform layer's files); writes `/etc/orchard/boot-entry` and runs `boot-entries sync` and `boot-entries default` once, so the new system is the default | Touch APFS beyond the agreed resize; touch another system's partition or files |
-| Installed system | Owns its root partition and its own entries: orchard's `boot-entries`, run by the kernel package's hooks or triggers, keeps them in step with its kernels | Install a kernel, initrd or entry by any other means (kernel-install, mkinitcpio); touch another system's entries or files; keep an entry whose kernel's modules are gone |
+| Installer | Creates the boot partition once; creates a root partition per system; unpacks the system's root image into it and installs orchard's kernel package from the Orchard package repository with the root's package manager (or the platform layer's files); adds the kernel package it installed (`kernel_package`, its `name` and `version` from the root's package database, `null` for the layer's files) to the root's `/etc/orchard/release.json`, next to its `release`; writes `/etc/orchard/boot-entry` and runs `boot-entries sync` and `boot-entries default` once, so the new system is the default | Touch APFS beyond the agreed resize; touch another system's partition or files |
+| Installed system | Owns its root partition and its own entries: orchard's `boot-entries`, run by the kernel package's hooks or triggers, keeps them in step with its kernels | Install a kernel, initrd or entry by any other means (kernel-install, mkinitcpio; its own initrd parts go in `/etc/orchard/initrd.d/`, see [Extra initrd parts](#extra-initrd-parts)); touch another system's entries or files; keep an entry whose kernel's modules are gone |
 
 ## Kernel, DTBs and modules
 
@@ -39,9 +39,9 @@ and every init system works the same way.
 The installer installs the kernel the way pacstrap installs `linux`: the host
 downloads the newest published `linux-orchard-PLATFORM` of the root's base from
 the Orchard package repository, checks it against the repository's index,
-uploads it, and the root's own `pacman -U` or `apk add` installs it. So every
-system owns its kernel through its package manager from the start. A root with
-neither, or a platform the repository publishes nothing for yet, gets the
+uploads it, and the root's own `pacman -U`, `apk add`, `dpkg -i` or
+`rpm -i --nodeps` installs it. So every system owns its kernel through its package manager from the
+start. A root with none of them, or a platform the repository publishes nothing for yet, gets the
 layer's files as they are (refusing a file the image already has). Before
 that the installer writes `/etc/orchard/boot-entry` (below); the package's
 hook or trigger, and then the installer once more, run `boot-entries sync`,
@@ -51,22 +51,33 @@ which writes the entry.
 
 [OrchardLinux/packages](https://github.com/OrchardLinux/packages) builds
 `linux-orchard-PLATFORM` (`apple-16k` and `apple-4k` for aarch64, `apple-armv7`
-for armv7) with plain makepkg and abuild: each recipe fetches an orchard
-release's platform layer by checksum and installs it unchanged, with pacman
-hooks, or apk pre-upgrade and pre-deinstall scripts and a trigger, that run
-`boot-entries`. Its version is the orchard release's (`0.4.0-1`, apk
-`0.4.0-r0`); a release of orchard is a version bump of those recipes, and
+for armv7; Debian: arm64 and armhf; Fedora: aarch64 only, as Fedora dropped
+32-bit ARM in Fedora 37) with plain makepkg, abuild, Debian packaging and
+rpmbuild: each recipe fetches an orchard release's platform layer by checksum
+and installs it unchanged, with pacman hooks, apk pre-upgrade and
+pre-deinstall scripts and a trigger, dpkg maintainer scripts and triggers, or
+rpm scriptlets and file triggers, that run `boot-entries`. Its version is the
+orchard release's (`0.4.0-1`, apk `0.4.0-r0`, dpkg `0.4.0-1`, rpm Version
+`0.4.0` Release `1`); Debian's are in flat apt repositories, release tags
+`debian-arm64` and `debian-armhf`, each with the same `built.json` and
+`kernels.json` as Alpine's. Fedora's is a signed dnf repository whose index
+(`repodata`, with `built.json` and `kernels.json`) is the release tagged
+`fedora-aarch64/repodata`, so dnf's base URL is
+`releases/download/fedora-aarch64/`, and whose packages are the release
+`fedora-aarch64-rpms`; a release of orchard is a version bump of those recipes, and
 dev builds publish nothing. orchard itself publishes only the neutral layer. A
 system installed before kernel packages switches once with
 `pacman -S --overwrite '/usr/*' linux-orchard-PLATFORM` or
-`apk add linux-orchard-PLATFORM`.
+`apk add linux-orchard-PLATFORM` (Debian: `apt install linux-orchard-PLATFORM`;
+Fedora: `dnf install linux-orchard-PLATFORM`).
 
 ### Kernel updates
 
 `/usr/lib/orchard/boot-entries` (POSIX sh) works on this system's entries only:
 
 - `sync`: for every kernel in `/usr/lib/modules` with `vmlinuz`, `initrd` and the
-  board's DTB, copies them and the system's splash to `/TOKEN/VERSION/` and writes
+  board's DTB, copies them, the system's splash and its
+  [extra initrd parts](#extra-initrd-parts) to `/TOKEN/VERSION/` and writes
   `/loader/entries/TOKEN-VERSION.conf`, exactly as below. Then it removes this
   system's entries (its token in the paths, its `root=PARTUUID` in the options) for
   kernels that are gone, entry first, then their files. Other systems' entries and
@@ -82,9 +93,13 @@ system installed before kernel packages switches once with
 
 A package manager runs `save` before a kernel package is upgraded or removed
 (pacman: a PreTransaction hook; apk: the package's pre-upgrade and
-pre-deinstall scripts) and `sync` after any change to a kernel, initrd, DTB, the
-splash or the script (pacman: a PostTransaction hook; apk: a trigger on
-`/usr/lib/modules/*`, `/usr/share/orchard` and `/usr/lib/orchard`).
+pre-deinstall scripts; dpkg: its preinst on upgrade and prerm; rpm: its
+`%pretrans` and `%preun`) and `sync` after
+any change to a kernel, initrd, DTB, the splash or the script (pacman: a
+PostTransaction hook; apk: a trigger on `/usr/lib/modules/*`,
+`/usr/share/orchard` and `/usr/lib/orchard`; dpkg: its postinst and its
+triggers on `/usr/lib/modules`, `/usr/share/orchard` and `/usr/lib/orchard`;
+rpm: its `%posttrans` and a `%transfiletriggerin` on the same three).
 
 `/etc/orchard/boot-entry` describes the system, one `key=value` per line:
 `token`, `title`, `sort_key`, `devicetree`, `options` (with `root=PARTUUID=`) and
@@ -101,6 +116,42 @@ with `nofail` and a five-second device timeout. Both use `vfat` with
 by fstab or by `boot_partuuid`. When a plan has no boot partition, `/boot` is a
 directory of the root.
 
+### Extra initrd parts
+
+A system adds its own parts to the initrd (network or Wi-Fi pieces for a
+network root, firmware, a hook) by putting them in `/etc/orchard/initrd.d/`;
+nothing else may change a kernel's initrd or entry. `boot-entries sync` adds
+every part to every entry of the system, after the kernel's own initrd, so the
+parts stay through every kernel update, on release and dev kernel packages
+alike:
+
+- A part is a file in `/etc/orchard/initrd.d/` (or a link to one) whose name
+  holds only letters, digits, `.`, `_` and `-` and doesn't start with `.`, and
+  that is a newc cpio archive (`cpio -o -H newc`), plain or compressed with
+  gzip, zstd, xz, lzma, bzip2, lz4 or lzo, as the kernel unpacks it. Names
+  such as `50-wifi.cpio.gz` or `90-local.img` are customary; the extension
+  means nothing. Any other file is left out with a line in the output, so a
+  note or an editor backup never reaches the boot.
+- Parts go in by name, in byte order (`10-…` before `50-…`), each copied to
+  `/TOKEN/VERSION/initrd.d/NAME` and named by an `initrd` line after the
+  kernel's own. A later part's file replaces an earlier one's of the same
+  path when the kernel unpacks them.
+- A copy starts with zero bytes where needed, so that it begins at a multiple
+  of 4 bytes in the concatenated initrd: the kernel skips zeros between parts
+  but reads a plain cpio archive only at such an offset.
+- A part removed from the folder leaves every entry and the boot partition at
+  the next `sync`: the entry first, then its copy. Without the folder, or with
+  it empty, entries are exactly as without this feature.
+- The parts don't depend on the kernel version. A part that carries kernel
+  modules has to match the kernel it boots; ship modules in the kernel
+  package instead.
+- A package manager runs `sync` only when a kernel changes. After changing the
+  folder, run `/usr/lib/orchard/boot-entries sync` as root, so the next boot
+  has the change.
+- Each part is copied once per kernel, so with the fallback twice: it counts
+  against the boot partition all systems share (512 MiB, see
+  [Partitions](#partitions-gpt)), and m1n1 loads it into RAM with the kernel.
+
 orchard's initrd (`boot/initramfs/root`) holds BusyBox and the platform's storage
 modules only. It loads them, waits up to 30 s for the partition that
 `root=PARTUUID=` names, mounts it (`rootfstype=`, `rootflags=`, `ro`/`rw` as
@@ -112,10 +163,11 @@ which one and opens a shell on the console.
 | Partition | Type GUID | Filesystem | Count |
 |---|---|---|---|
 | Apple container | (as Apple left it) | APFS | 1, untouched |
-| Boot | XBOOTLDR `bc13c2ff-59e6-4262-a352-b275fd6f7172` | FAT32 | Exactly 1, shared by all systems, at least 1 GiB |
+| Boot | XBOOTLDR `bc13c2ff-59e6-4262-a352-b275fd6f7172` | FAT32 | Exactly 1, shared by all systems, at least 512 MiB |
 | Root | DPS arm64 root `b921b045-1df0-41c3-af44-4c6f280d3fae` | The system's choice | 1 per system |
 
 - **XBOOTLDR, not ESP.** There is no EFI firmware. XBOOTLDR is the BLS/DPS type for a boot partition that a non-EFI loader reads. More than one XBOOTLDR partition is an error, never a choice.
+- **512 MiB boot partition.** An installer that makes the boot partition makes it 512 MiB: one system's kernel, initrd and device tree take about 10 MB, so it holds the kernels of dozens. A system's [extra initrd parts](#extra-initrd-parts) count against it too, once per kept kernel. One that is there already, such as the 1 GiB ones installers made before, is reused as it is.
 - **Partition identity only.** Roots are named by PARTUUID in their entries, never by partition number or position.
 - **Inside its root partition, a system uses its native layout,** for example upstream Omarchy's btrfs subvolumes.
 
@@ -156,9 +208,9 @@ options    root=PARTUUID=4d6c…-… rw quiet
 | Key | Orchard rule |
 |---|---|
 | `linux` | Required. arm64 `Image`, raw or gzip-compressed |
-| `initrd` | Optional and repeatable. Several are concatenated in order, as BLS specifies |
+| `initrd` | Optional and repeatable. Several are concatenated in order, as BLS specifies. `boot-entries` writes the kernel's own, then the system's [extra parts](#extra-initrd-parts) from `/TOKEN/VERSION/initrd.d/` |
 | `devicetree` | **Required.** The DTB for this board. m1n1 applies the ADT fill-ins (MAC addresses, calibration, memory, CPUs) to it, so the plain DTB from the kernel build is used. `boot-entries` copies the board's DTB from the kernel's `dtb/`. |
-| `options` | Required. It must contain `root=PARTUUID=…` of the system's own root partition. Root discovery without `root=` is not used, because one device can hold several roots. |
+| `options` | Required. It must contain `root=PARTUUID=…` of the system's own root partition. Root discovery without `root=` is not used, because one device can hold several roots. `boot-entries` writes the system's options (`/etc/orchard/boot-entry`), then `fbcon=font:TER16x32` when the board's screen has a scale of 2 or more (its entry in `/usr/lib/orchard/screens.json`, found by the compatible of the entry's DTB) and the options name no `fbcon=font:` of their own, so the console is drawn at the screen's scale from its first line. |
 | `title`, `version`, `sort-key` | As BLS: shown in the host's list and used for its order. |
 | `machine-id`, `architecture` | Optional. If `architecture` is present, it must be `aa64`. |
 | `devicetree-overlay`, `efi`, `uki` | Not supported. Such entries are listed as unbootable. |

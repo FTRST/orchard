@@ -34,8 +34,8 @@ status = "supported"
 # device tree; Project Cascadia runs the same hardware on the iPhone 11.
 [features]
 display = "untested" # Boot loader's framebuffer (simpledrm), shared A13 file
-screen_off = "missing"
-backlight = "missing"
+screen_off = "untested" # blanking through the DWI backlight, as on the iPhone 11 (linux#495)
+backlight = "untested" # DWI backlight (apple,t8030-dwi-bl) enabled for this LCD panel (linux#495); working on the iPhone 11 (n104)
 gpu_desktop = "missing"
 touch = "untested" # apple_z2 on the iPhone 8 backend and report path (C1F5D,5; linux#211), the PMGR touch clock at 0x78000 (linux#172), firmware from iOS 17.7; its ADT names the hid-transport,spi transport where the iPhone 8 has k1
 buttons = "untested" # macsmc-input through the A13 SMC
@@ -47,6 +47,7 @@ storage_read = "untested" # ANS NVMe on the A13 path (linux#144)
 storage_write = "untested" # namespace 1 only, the write gate keeps the others read-only (linux#145)
 wifi = "untested" # BCM4378 B1 (fiti), powered by the SMC (linux#147), firmware from iOS 17.7
 bluetooth_input = "untested" # BCM4378 Bluetooth (hci_bcm4377), firmware from iOS 17.7
+smart_connector = "none"
 bluetooth_audio = "missing"
 cellular = "missing"
 battery = "untested" # macsmc-power through the A13 SMC
@@ -59,5 +60,6 @@ usb_network = "untested"
 usb_host = "missing"
 audio_output = "missing"
 audio_input = "missing"
+vibration = "missing" # the Taptic Engine has no driver yet
 camera = "missing"
 video_decode_hevc = "missing"

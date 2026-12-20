@@ -34,7 +34,7 @@ tested_by = ["perryraskin"] # #66
 # (tools/catalog/drivers.json) but it has not been shown to work here.
 # Power off: the D2089 PMIC cuts the power as iOS does (linux#149, shared PMIC node); tested on the J71, not on this model yet.
 [features]
-display = "working" # Omarchy A desktop on the panel; installed Omarchy A, perryraskin, J86 iOS 12.5.8 2026-11-26 (#66)
+display = "working" # the A7 display pipe driver (adbe_h4, linux#440) binds (shared s5l8960x.dtsi), not tried on this board yet; it leaves the screen to the simple framebuffer if the pipe is not as the boot loader leaves it. Before, on the simple framebuffer: Omarchy A desktop on the panel; installed Omarchy A, perryraskin, J86 iOS 12.5.8 2026-11-26 (#66)
 screen_off = "untested" # backlight off through apple_pmic_bl (PMIC 0x600, mini2.dtsi), as on the J72 (#232)
 backlight = "untested"
 gpu_desktop = "untested" # the desktop draws in software by default; with powervr.exp_hw_support=1 the GPU driver binds on every A7 with the unit's own performance rows from m1n1, held in state 1 (OrchardLinux/linux#38), as on the J85; not yet run on this board
@@ -48,17 +48,19 @@ storage_read = "working" # the installed system boots and runs from storage; ins
 storage_write = "working" # Omarchy A installed to storage; installed Omarchy A, perryraskin, J86 iOS 12.5.8 2026-11-26 (#66)
 wifi = "working" # BCM43241 connects with nmcli; installed Omarchy A, perryraskin, J86 iOS 12.5.8 2026-11-26 (#66)
 bluetooth_input = "untested" # same UART1 BCM4324B5 node as the J85 (s5l8960x-mini2), where a keyboard and A2DP headphones work; not run on a J86
+smart_connector = "none"
 bluetooth_audio = "untested" # same UART1 BCM4324B5 node as the J85 (s5l8960x-mini2), where a keyboard and A2DP headphones work; not run on a J86
 cellular = "missing"
 battery = "untested" # BQ2754x on UART5 HDQ, as on every A7 iPad (ADT uart5/gas-gauge), with the J72 gauge profile; not yet run on this board
 charging = "working" # charges; installed Omarchy A, perryraskin, J86 iOS 12.5.8 2026-11-26 (#66)
 charging_control = "untested" # as on the J72: source identified at each plug, grant ramped, back to 100 mA on unplug; not yet run on this board
-suspend = "working" # sleep from Omarchy A; installed Omarchy A, perryraskin, J86 iOS 12.5.8 2026-11-26 (#66)
+suspend = "working" # sleep from Omarchy A; installed Omarchy A, perryraskin, J86 iOS 12.5.8 2026-11-26 (#66); the display controller powers off in sleep (linux#392, shared device tree), tested on a J85: about 0.3 W asleep instead of about 0.8 W (cDurham)
 resume = "working" # wakes from sleep; installed Omarchy A, perryraskin, J86 iOS 12.5.8 2026-11-26 (#66)
 usb_serial = "untested"
 usb_network = "working" # orchard shell to the installed system over USB; installed Omarchy A, perryraskin, J86 iOS 12.5.8 2026-11-26 (#66)
 usb_host = "missing"
 audio_output = "working" # speakers play; installed Omarchy A, perryraskin, J86 iOS 12.5.8 2026-11-26 (#66)
 audio_input = "untested" # same CS42L81 DMIC card as the J85 (s5l8960x-mini2), where it records; not run on a J86
+vibration = "none"
 camera = "untested" # the J85's cameras through the shared s5l8960x-mini2.dtsi, with this board's own platform id from its device tree and the same firmware; working on the J85, not yet run on this board
 video_decode_hevc = "none" # the A7 decoder is an H.264-generation VXD: Apple's device tree gives it vxd-version 4 and only an h264-playback-level, iOS 12.5.8 drives it with AppleVXD393, and Apple's HEVC rule (AppleD5500) takes vxd-version 7, 9 and 10 only

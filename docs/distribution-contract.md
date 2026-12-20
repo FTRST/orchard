@@ -61,18 +61,23 @@ image installs whose recipe there is not the published one, with that
 repository's own commands (`tools/pkgrepo local --arch ARCH NAME…` says which
 and in what order; `ci/build-package` with `OUT` and `LOCAL_REPO` builds one),
 and installs them in place of `[orchard]`'s. Unset, both change nothing.
+With a Mesa tree (`--mesa DIR`, `mesa` in `orchard.local.toml`, or `orchard
+build` started in one) it also passes `ORCHARD_PACKAGE_SOURCE=mesa=DIR`,
+always with `ORCHARD_PACKAGES`; the distribution leaves it in the
+environment of those commands, which then build Mesa from that tree
+(keeping its build in `DIR/.orchard-out/`) and key it by the tree's state.
 
 ## Commands
 
 | Command | Does | Files |
 |---|---|---|
 | `orchard.inputs --output FILE [--platform P …] --kernel-dir P=DIR … --m1n1 FILE --pongo FILE --tools DIR [--m1n1-armv7 FILE] [--loader BOARD=FILE …]` | writes down what the build takes finished, every component given (e.g. from a release's component bundles, or built with the producers above); `orchard build` writes the same document itself | `FILE`: per platform its kernel bundle and boards (board → DTB), the shared m1n1, Pongo and static tools, orchard's revision, and under `produced` how each was got (built: its commands; reused from the cache; downloaded from a dev build: tag, asset, sha256; empty when everything was given). With 32-bit platforms (`--platform apple-armv7`): `"architecture": "arm"`, ARMv7 tools under `shared`, and per platform `loaders` (board → its Cascadia loader) instead of m1n1 and Pongo; one document never mixes architectures |
-| `orchard.image.platform P --output DIR --kernel-dir BUNDLE --busybox FILE [--receipt FILE]` | the platform layer of installed systems | `DIR/platform-P.tar.gz`, its receipt |
+| `orchard.image.platform P --output DIR --kernel-dir BUNDLE --busybox FILE [--buttons FILE] [--keyboard FILE] [--smart-connector FILE] [--receipt FILE]` | the platform layer of installed systems; `--buttons` (default: `orchard-buttons` beside `--busybox`) adds the button service ([buttons.md](buttons.md)), `--keyboard` (default: `buffyboard` beside it) the console's touch keyboard and `--smart-connector` (default: `orchard-smart-connector` beside it) the Smart Connector's keyboard cases ([keyboards.md](keyboards.md)) | `DIR/platform-P.tar.gz`, its receipt |
 | `orchard.image.platforms_index DIR (--release TAG [--platform P …] \| --inputs FILE \| --kernels DIR --tools DIR --commit SHA) [--architecture arm64\|arm] [--loader BOARD=FILE …]` | what a build takes from orchard: every arm64 platform layer, Pongo, m1n1, `install-tools.tar.gz` (the installer's static programs, the USB receiver `orchard-install-usb` among them, plus its start script `run`, `udhcpd.conf`, and the finishing program `install_device.py` with the `boot-entries` script it runs), and `platforms.toml` listing them; from a published orchard build (`--release`, which `orchard.image.publish` then links instead of copying), or built here. For 32-bit roots (`--architecture arm`, or an inputs document of them): `platforms-armv7.toml` next to it, with the ARMv7 layers, `install-tools-armv7.tar.gz` and per board `cascadia-BOARD.bin` | `DIR/*` |
 | `orchard.image.root_image ROOT.tar.* --output DIR` | a root as the block image the installer writes; needs Podman, or root on a native build | `DIR/root.blocks.zst`, `DIR/root.map.json`, `DIR/root-image.json` (the manifest's `[root]`) |
 | `orchard.image.recovery --dtb FILE … --loader FILE [--logo FILE] --kernel FILE --modules-dir DIR --busybox --dropbear --dropbearkey --wpa-supplicant --wpa-cli --iw FILE --base FILE --base-receipt FILE --root-receipt FILE --output FILE [--verbose]` | a platform's RAM recovery | the image and `IMAGE.json` |
 | `orchard.manifests FILE … [--verify-local]` | checks release manifests | exit status |
-| `orchard.image.publish --distro NAME --tag TAG --release-dir DIR [--release-dir DIR] --output DIR` | the hosted release; one `--release-dir` per root architecture ([two roots](#two-roots-in-one-release)) | `DIR` |
+| `orchard.image.publish --distro NAME [--repository OWNER/NAME] --tag TAG --release-dir DIR [--release-dir DIR] --output DIR` | the hosted release; one `--release-dir` per root architecture ([two roots](#two-roots-in-one-release)); its URLs point at `--repository`'s releases (default `OrchardLinux/NAME`) | `DIR` |
 | `$ORCHARD/producers/assemble.py` (by path) | an m1n1 payload | see [ram-development.md](ram-development.md#assembling-by-hand) |
 | `$ORCHARD/producers/cascadia.py --profile devices/BOARD/cascadia.toml --loader FILE [--loader-elf FILE] --kernel zImage --dtb FILE --initramfs FILE --output FILE` (by path) | a 32-bit board's Cascadia payload | the image and `IMAGE.json` |
 | `$ORCHARD/producers/buildenv.py` (by path; standard library only) | the build container or native build of a recipe: `build`, `run`, and as a module `native()`, `build()`, `run()`, `identity()` | — |
@@ -94,11 +99,50 @@ A release manifest may carry only the distribution's own system: `name`,
 any, `[root]` with `[root.map]` and an optional `logo`. The installer takes
 the platform layers, install tools, board data, Pongo, m1n1 and Cascadia
 loaders from the orchard build the user chooses, and installs the kernel as
-the root's package (`install.base`). Such a release takes no
+the root's package (`install.base`: `pacman`, the default, `apk`, `dpkg` or `rpm`). Such a release takes no
 `platforms.toml` and needs `orchard.image.platforms_index` for nothing;
 `orchard.image.publish` files it under its `architecture`. A release that
 names its platforms still names its install tools and its loader, as below;
 older installers need those.
+
+## Space a system needs
+
+A release says how much space its system needs, under `[install]`:
+
+```toml
+[install]
+default_root = "/omarchy"
+minimum_bytes = 6000000000       # the least it installs and starts in
+recommended_bytes = 16000000000  # what the installer recommends
+```
+
+- `minimum_bytes`: the absolute minimum, its root partition: the least
+  space the system installs and starts in, with only what it writes up to
+  and at its first boot on top, no room for updates. The installer counts
+  the boot partition on top where it makes one (512 MiB,
+  [boot-contract.md](boot-contract.md#partitions-gpt)) and refuses less. A
+  distribution works it out when it builds the release, from the root it
+  built (`root.map.json`'s `restored_bytes`, never less than the file
+  system's own size) plus what its first boot writes, rather than writing
+  down a number that goes stale.
+- `recommended_bytes`: the space the installer recommends giving the system
+  in all, at least `minimum_bytes`, with room for its updates. Between the
+  two the installer asks before it goes on ("less than the recommended …,
+  install anyway?"); it never refuses there.
+
+A release that declares no `minimum_bytes` needs 10 GB in all, the boot
+partition included (as if it declared 10 GB less the 512 MiB boot
+partition), and one without `recommended_bytes` recommends its minimum, so
+it is never asked about. `orchard.manifests`
+checks both are whole bytes and that the recommendation is no less than the
+minimum.
+
+What each distribution declares:
+
+| Distribution | `minimum_bytes` | `recommended_bytes` |
+|---|---|---|
+| omarchy-a | its root + 512 MiB for the first boot, rounded up to 0.5 GB | 16 GB |
+| alpine | its root + 1 GiB for updates, rounded up to 0.5 GB | 4 GB |
 
 ## 32-bit roots
 
@@ -128,15 +172,15 @@ The hosted index pins one manifest per root architecture: `[release]` is the
 ```toml
 schema = 2
 kind = "orchard.index"
-distro = "minimal-linux"
+distro = "alpine"
 
 [release]
-url = "https://github.com/OrchardLinux/minimal-linux/releases/download/v0.4.0/release.toml"
+url = "https://github.com/OrchardLinux/alpine/releases/download/v0.4.0/release.toml"
 bytes = 3006
 sha256 = "…"
 
 [releases.armv7]
-url = "https://github.com/OrchardLinux/minimal-linux/releases/download/v0.4.0/release-armv7.toml"
+url = "https://github.com/OrchardLinux/alpine/releases/download/v0.4.0/release-armv7.toml"
 bytes = 2710
 sha256 = "…"
 ```

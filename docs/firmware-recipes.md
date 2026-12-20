@@ -31,7 +31,9 @@ implements.
   `input`; each later step takes the previous step's result instead. A step
   may also name a documented auxiliary input (`trx-add-nvram@1`'s `nvram`,
   `isp-setfiles-from-dyld-cache@1`'s `data`);
-  it is read once and checked against its own input hash.
+  it is read once and checked against its own input hash (dyld cache files
+  are read in parts instead, and only the outputs made from them are
+  checked).
   An output nobody has made from the real inputs yet has `pending` (why) in
   place of `sha256`. Builds don't install it, and every input it reads must
   be pinned. Whoever has the inputs measures it and pins the hash.
@@ -66,8 +68,10 @@ ranges it needs from Apple's server, about 20-40 MB per device
 4. `{"kernelcache": true}` takes the kernelcache that `BuildManifest.plist`
    names for the board's `DeviceClass` (`<profile>ap`), unwraps the IM4P and
    decompresses it: LZFSE, or LZSS (`complzss`) on older releases such as
-   iPadOS 16 on A9. Legacy IMG3 kernelcaches use host-supplied keys before
-   LZSS decompression.
+   iPadOS 16 on A9. On N42 the installer matches the encrypted IMG3 member
+   against the `KernelCache` digest in `boot.json`, decrypts it with that
+   member's published key, and decompresses the LZSS payload. The SGX and
+   VXD390 steps share the resulting hash-checked ARM kernelcache.
 
 P105's iOS 8 root image is different: encrypted `encrcdsa` inside a
 DEFLATE-compressed ZIP member, with an HFS+ partition inside UDIF. The sparse
@@ -106,14 +110,17 @@ recipe. Where a new device's firmware usually is:
 | Bluetooth | patchram embedded in `usr/sbin/BlueTool` (`bluetool-hcd@1`) |
 | Touch | `usr/share/firmware/multitouch/<Board>.mtprops` |
 | Video encoder (A10) | AppleAVE2 in iOS 14's kernelcache (`ave2-firmware-from-kernelcache@1`). iOS 15 ships a later build in `Firmware/ave/`, which the driver doesn't speak |
+| SmartIO (A11 iPhone 8 and 8 Plus) | The `__DATA,__firmware` section of `com.apple.driver.AppleT8015SmartIO` in the kernelcache (`section-from-kernelcache@1`). The SIO driver needs `apple/t8015-smartio.bin` for audio DMA. |
 | SmartIO, video decoder | the kernelcache (`smartio-from-kernelcache@1`, `im4p-payload@1`) |
+| Video decoder (A11) | [AppleAVD](bring-up/t8015-avd.md) in the iOS 16.7.16 (20H392) kernelcache. The driver verifies and loads the Rose image from its `__TEXT,__const` section. The iPhone X recipes use the pinned iPhone 8 Plus kernelcache for this section. |
 | Video encoder (A11) | the "cronus" image of AppleAVE2 in the kernelcache of iOS 14.5 (18E199), where the kext is merged into the kernel (`ave2-firmware-from-kernelcache@1`, a `restore` input). One image for the chip: the iPhone 8 and 8 Plus share `kernelcache.release.iphone10`, and the iPhone X's `kernelcache.release.iphone10b` holds the same bytes, so every A11 phone's recipe installs it from its own family's restore image |
 | Camera ISP (iPhone 5, N42) | `System/Library/Caches/com.apple.dyld/dyld_shared_cache_armv7s` in iOS 8.4.1 (12H321) contains `/System/Library/PrivateFrameworks/H4ISPServices.framework/H4ISPServices`. Its `H4ISPFIRMWARE` and `H4ISPSETFILE` sections supply the firmware and 31 module set-files. |
 | Camera ISP (A10) | `System/Library/PrivateFrameworks/H9ISPServices.framework/adc-<name>.bin.gz` (`gunzip@1`), `hephaestus` on the iPhone 7 |
 | Camera ISP (A9) | `System/Library/PrivateFrameworks/H6ISPServices.framework/adc-<name>.bin.gz` (`gunzip@1`), `poseidon` on the iPhone 6s (version 13.42.00, "h8isp") |
-| Camera set-files (A8, A9) | arrays in `H6ISP.mediacapture` in the dyld shared cache, `System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64.<n>` (`isp-setfiles-from-dyld-cache@1`); on iOS 15.8.8 (iPhone and iPad IPSWs) the image's code is in `.2` and its data in `.4`. A set-file belongs to a camera module, not a chip: `H6ISP::H6ISPSetfileSelector` picks it by sensor and module (t8010-isp's `isp_h6_setfiles`), so the iPad mini 4's front camera takes the iPhone 6s's `1422_01` |
-| Camera ISP (A11) | the payload of `Firmware/isp_bni/adc-<name>.im4p` (`im4p-payload@1`), `nike-d21` on the iPhone 8 Plus |
-| Camera set-files (A11) | arrays in the dyld shared cache, as on the A9. iOS 16 keeps the cache in the cryptex image, a deflated archive member that can't be read at random; the same bytes are in `System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64` of iOS 14.5 (18E199), from which each set-file is a pinned `range` of a `restore` input (`copy@1`). The iPhone 8 Plus's sensors are 5221 (rear), 4221 (telephoto) and 9251 (front); the driver picks version `_01` or `_02` by the platform id |
+| Camera set-files (A7, A8, A9) | arrays in `H6ISP.mediacapture` in the dyld shared cache, `System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64.<n>` (`isp-setfiles-from-dyld-cache@1`); on iOS 15.8.8 (iPhone and iPad IPSWs) the image's code is in `.2` and its data in `.4`. On iOS 12 (the A7 iPads and minis, the iPhone 6 and 6 Plus) the cache is one file, `dyld_shared_cache_arm64` (1.27 GB), and the step names it as both `input` and `data`; its 26 set-files are byte-identical to iOS 15.8.8's. The cache inputs are read in parts (about 4 MB of an iOS 12 IPSW), so they carry no input hash. A set-file belongs to a camera module, not a chip: `H6ISP::H6ISPSetfileSelector` picks it by sensor and module (t8010-isp's `isp_h6_setfiles`), so the iPad mini 4's front camera takes the iPhone 6s's `1422_01`. The 26 set-files are byte-identical in the iPhone and iPad caches. A board whose sensors a device has reported installs their set-files; a board whose sensors no one has reported yet installs all 26 (696 KB), as iOS ships them all, and the driver picks |
+| Camera ISP (A11) | the payload of `Firmware/isp_bni/adc-<name>.im4p` (`im4p-payload@1`), `nike-d20` on the iPhone 8 (D20 and D201) and `nike-d21` on the iPhone 8 Plus |
+| Camera ISP (A12) | the payload of `Firmware/isp_bni/adc-<name>.im4p` (`im4p-payload@1`), as on the A11: `petra-n84` on the iPhone XR, installed as `isp-t8020-n84.bin` |
+| Camera set-files (A11) | arrays in the dyld shared cache, as on the A9. iOS 16 keeps the cache in the cryptex image, a deflated archive member that can't be read at random; the same bytes are in `System/Library/Caches/com.apple.dyld/dyld_shared_cache_arm64` of iOS 14.5 (18E199), from which each set-file is a pinned `range` of a `restore` input (`copy@1`). The iPhone 8 (platform `0xa0`) uses `5221_02` (rear) and `9251_02` (front). The iPhone 8 Plus adds 4221 (telephoto). The driver picks version `_01` or `_02` by platform ID |
 
 Then:
 
@@ -156,6 +163,9 @@ The CLI used to do that; it isn't needed for recipes any more.
 | `smartio-from-kernelcache@1` | `input` (kernelcache) | SmartIO coprocessor firmware |
 | `smartio-from-kernelcache@2` | `input` (kernelcache), `kext` (the SmartIO kext's bundle id, e.g. `com.apple.driver.AppleS8000SmartIO`, `com.apple.driver.AppleT8015SmartIO`) | SmartIO coprocessor firmware from the named kext, for chips whose kext isn't `@1`'s |
 | `vxd-firmware-from-kernelcache@1` | `input` (kernelcache) | the VXD (DEVA) video decoder firmware from AppleD5500 |
+| `vxd390-firmware-from-kernelcache@1` | `input` (decoded 32-bit Mach-O kernelcache) | the 40 KiB MTX image that AppleVXD390 builds from its firmware text and data |
+| `vxd393-firmware-from-kernelcache@1` | `input` (decoded 64-bit Mach-O kernelcache) | the A7 MTX image assembled from the AppleVXD393 FSA firmware text and data |
+| `section-from-kernelcache@1` | `input` (kernelcache), `bundle`, `segment`, `section` | the named Mach-O section of a kernel extension |
 | `ave2-firmware-from-kernelcache@1` | `input` (kernelcache) | the AVE2 video encoder firmware from AppleAVE2: the image, one per chip family, whose hash is the output's |
 | `agx-g9p-firmware-from-kernelcache@1` | `input` (kernelcache) | the A10 GPU firmware from AGXFirmwareKextG9PRTBuddy |
 | `agx-g9g-firmware-from-kernelcache@1` | `input` (kernelcache) | the A10X GPU firmware from AGXFirmwareKextG9GRTBuddy |
@@ -167,8 +177,8 @@ The CLI used to do that; it isn't needed for recipes any more.
 | `h4isp-from-services@1` | `input` (armv7s dyld cache), optional `module` | `h4isp-firmware.bin` when `module` is omitted, or the set-file for the named iOS module (e.g. `8111_01XX`). Each output is checked against its size, header and recipe SHA-256. |
 | `gunzip@1` | `input` | the contents of a gzip file, every member, each checked against its CRC and length |
 | `zip-member@1` | `input` (a ZIP archive, e.g. the baseband's `.bbfw`), `member` | one member of the ZIP, checked against its CRC (the iPhone 6s modem's `sbl1.mbn`); needs orchard (tools) 0.3.23 or later |
-| `cs42l75-clp@1` | `input` (`Firmware/<Board>_CallanFirmware.im4p`) | the CS42L75 audio codec's speaker-protection firmware (iPhone 8 Plus, XR, XS, XS Max) |
-| `isp-setfiles-from-dyld-cache@1` | `input` (the dyld cache file with `H6ISP.mediacapture`'s `__TEXT`), `data` (additional recipe input: the file with its `__DATA`), `module` (as in the set-file's name, `9611_01XX`) | an A8 or A9 camera set-file: the array H6ISP's selector stores next to the name `/usr/local/share/firmware/isp/<module>.dat`, inside the image's `__DATA` sections, 0x14 to 0x20000 bytes, starting with the module id and version in BCD. Found by that name, not by address; the cache files may be up to 1 GiB |
+| `cs42l75-clp@1` | `input` (`Firmware/<Board>_CallanFirmware.im4p`) | the CS42L75 audio codec's speaker-protection firmware (iPhone 8, 8 Plus, XR, XS, XS Max) |
+| `isp-setfiles-from-dyld-cache@1` | `input` (the dyld cache file with `H6ISP.mediacapture`'s `__TEXT`), `data` (additional recipe input: the file with its `__DATA`), `module` (as in the set-file's name, `9611_01XX`) | an A8 or A9 camera set-file: the array H6ISP's selector stores next to the name `/usr/local/share/firmware/isp/<module>.dat`, inside the image's `__DATA` sections, 0x14 to 0x20000 bytes, starting with the module id and version in BCD. Found by that name, not by address. The cache files are read in parts, only where H6ISP is, so their size doesn't matter and their inputs need no hash (the output's pins it); on iOS 12 `data` names the same input as `input` |
 | `aop-image@1` | `coprocessor` | one image (`AOP`, `AOP_ext`) of an AOP firmware container, the OSSerializeBinary payload of `Firmware/AOP/aopfw-*.im4p` |
 | `z2fw-from-mtprops@1` | `input`, `profile`, `packet`, `load_address`, `hbpp_version` | Z2 touch firmware with calibration records |
 | `z2fw-from-mtprops@2` | `input`, `profile`, `packet` | Z2 touch firmware from an mtprops packet array (iPhone 7 Plus) |
@@ -176,12 +186,33 @@ The CLI used to do that; it isn't needed for recipes any more.
 | `z2fw-from-mtprops@4` | `input`, `profile`, `packet`, `hbpp_version` | Validated Z2 packet array; configure HBPP 0x103/0x104 before upload and insert dynamic calibration immediately after the boot sequence requests it (C1F5D,4) |
 | `z2fw-from-z2-packet@2` | `input`, `profile`, `calibration_address`, `calibration_size`, `prox_address`, `prox_size` | N1 touch firmware (iPad Air): SPI mode 0/HBPP 0x103, a zero proximity initialization packet, the unit's dynamic calibration and the unchanged legacy packet; reset, register calibration and execute stay in the driver |
 | `z2fw-from-mtfw@1` | `profile`, `otp_preflight` | Z2 touch firmware from an MTFW HBPP item list (iPad 7); each calibration loads Apple's default, then its record |
-| `z2fw-from-mtfw@2` | `profile`, `otp_preflight`, `hbpp_version`, `blob_size` | as `@1`, with every binary split into blobs of at most `blob_size` bytes at advancing addresses, counted as `hbpp_version` asks (iPad 8: 0x104, 0x3f0) |
+| `z2fw-from-mtfw@2` | `profile`, `otp_preflight`, `hbpp_version`, `blob_size` | as `@1`, with every binary split into blobs of at most `blob_size` bytes at advancing addresses, counted as `hbpp_version` asks (iPad 8: 0x104, 0x3f0); MTFWs with Poll items (A12Z K1F19,7) need a tools release with tools#313 |
+| `typec-phy-sram-from-kernelcache@1` | `input` (kernelcache), `kext` (the Type-C PHY kext's bundle id, `com.apple.driver.AppleT8027TypeCPhy`) | the USB3 PHY SRAM patch from the kext's tunable tables: records of a u16 byte offset, a u16 count and that many u16 values (A12Z); needs a tools release with tools#313 |
 | `hidspi-from-mtfw@1` | `profile` | the op list `apple_hidspi_ts` replays, from the MTFW of a HIDSPI controller (iPhone X); calibrations are named, not loaded |
 
 Before it extracts anything, the CLI checks that it implements every step a
 recipe uses. If not, it asks for an Orchard update. New devices that reuse
 known steps need only a hardware update.
+
+## Published keys
+
+The iOS 8 and 9 restore images of the 32-bit boards encrypt their system
+image (`encrcdsa`) and kernel (IMG3). Where the keys of a firmware are
+published, the recipe carries them under `keys`, by the exact IPSW member
+name and with their source:
+
+```json
+"keys": {
+  "058-24073-023.dmg": {"kind": "encrcdsa", "key": "<72 hex digits>", "source": "…"},
+  "kernelcache.release.j2a": {"kind": "img3", "iv": "<32 hex digits>", "key": "<64 hex digits>", "source": "…"}
+}
+```
+
+With them the installer reads the recipe's inputs from the restore image by
+byte ranges, as it does for the newer boards, and needs no device and no key
+file. A wrong key gives no file that matches the recipe's hashes. A recipe
+that reads from an encrypted image and has no `keys` entry for it stops with
+a message that names the image.
 
 ## Legacy image keys
 
@@ -217,8 +248,8 @@ file. The file is the contract between the two:
 
 A missing key stops the build with a message before the root image is
 indexed. orchard never writes the file, asks the device or fetches keys from
-the network, and no key goes into recipes, mixins, logs or build records.
-The repository holds no keys, and tests use generated ones.
+the network. Private device keys stay out of recipes, mixins, logs and
+build records. Published keys in board data identify their source.
 
 ## Firmware variants
 
@@ -321,6 +352,18 @@ The iOS 12 kernelcaches have no per-kext load addresses in their prelink
 metadata, so both steps find their data by structure: every LDR whose
 records walk cleanly; the 0x800-byte table that starts with 0x440 zero
 bytes and the word 0x02040000. The output's hash selects the one installed.
+
+## S5L8960X VXD393 decoder firmware
+
+The A7 decoder loads `apple/vxd-fsa.bin` into MTX RAM. All A7 boards
+reuse the J85 16H88 kernelcache pinned for the GPU below. The step
+`vxd393-firmware-from-kernelcache@1` assembles 28,416 bytes from
+AppleVXD393. The SHA-256 is
+`07f46b1cdbb60f48889c8f0ebfccf0fb2b6e436de51c07d6d19844ed19491638`.
+
+Use a tools build that supports this step before installing on A7 or
+booting with peripheral firmware. Version 0.4.20 rejects the whole
+peripheral firmware plan when it encounters the new step.
 
 ## S5L8960X G3 META firmware
 

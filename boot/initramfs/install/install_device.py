@@ -439,13 +439,31 @@ def check_plan(plan, info, partitions, free):
                 match[0]['type'] not in (ROOT_ARM64, '0fc63daf-8483-4772-8e79-3d69d8477de4')):
             raise InstallError('plan-mismatch', 'The partition to replace is not the inspected Linux partition')
         allowed.append((match[0]['start'], match[0]['start'] + match[0]['blocks']))
+    erased = set()
+    for item in plan.get('erase') or []:
+        match = [p for p in partitions if p['number'] == item['number']]
+        if (not match or match[0]['partuuid'] != item['partuuid'] or
+                (match[0]['start'], match[0]['blocks']) != (item['start'], item['blocks'])):
+            raise InstallError('plan-mismatch', 'A partition to erase is not the inspected one')
+        if item['number'] in erased or (removed and item['number'] == removed['number']):
+            raise InstallError('plan-mismatch', 'A partition is named twice')
+        erased.add(item['number'])
+        allowed.append((match[0]['start'], match[0]['start'] + match[0]['blocks']))
+    # Ranges that touch are one: erased partitions and the free space after them.
+    joined = []
+    for low, high in sorted(allowed):
+        if joined and joined[-1][1] >= low:
+            joined[-1] = (joined[-1][0], max(joined[-1][1], high))
+        else:
+            joined.append((low, high))
+    allowed = joined
     new = [plan['root']] + ([plan['boot']] if plan['boot']['create'] else [])
     for part in new:
         start, end = part['start'], part['start'] + part['blocks']
         if not any(low <= start and end <= high for low, high in allowed):
             raise InstallError('plan-mismatch', 'A new partition lies outside free space and the replaced partition')
     if not plan['boot']['create'] and not any(p['partuuid'] == plan['boot']['partuuid'] and p['type'] == XBOOTLDR
-                                              for p in partitions):
+                                              and p['number'] not in erased for p in partitions):
         raise InstallError('plan-mismatch', 'The boot partition to reuse is missing')
 
 
@@ -455,10 +473,13 @@ def free_numbers(partitions, count):
 
 
 def write_table(disk, plan, partitions):
-    keep = [p for p in partitions if not plan.get('remove') or p['number'] != plan['remove']['number']]
-    numbers = free_numbers(keep, 2)
+    gone = {e['number'] for e in plan.get('erase') or []}
     if plan.get('remove'):
-        run('sfdisk', '--no-reread', '--delete', disk, str(plan['remove']['number']))
+        gone.add(plan['remove']['number'])
+    keep = [p for p in partitions if p['number'] not in gone]
+    numbers = free_numbers(keep, 2)
+    for number in sorted(gone):
+        run('sfdisk', '--no-reread', '--delete', disk, str(number))
     created = []
     for spec, type_, name in ((plan['boot'], XBOOTLDR, 'boot'), (plan['root'], ROOT_ARM64, plan['root']['label'])):
         if spec is plan['boot'] and not spec['create']:
@@ -522,6 +543,8 @@ def remove_old_entries(boot_root, present):
 
 # The system's boot entry, which /usr/lib/orchard/boot-entries reads (docs/boot-contract.md).
 BOOT_CONFIG = 'etc/orchard/boot-entry'
+# The distribution's release record: {'protocol', 'release', ...}; the install adds 'kernel_package'.
+RELEASE_RECORD = 'etc/orchard/release.json'
 # The entries' one implementation: the platform layer's copy, and this one, uploaded beside this file.
 BOOT_ENTRIES = Path(__file__).with_name('boot-entries')
 
@@ -583,13 +606,29 @@ def check_entry(boot_root, partuuid, devicetree):
     raise InstallError('entry-missing', 'No boot entry names this root')
 
 
-def install_layer(path, root, *, size, sha256, expanded_limit):
-    """Orchard's platform layer (kernel, DTBs, modules, /usr/lib defaults) into the new root.
+def platform_layer_path(name):
+    """Whether the platform layer may carry NAME: what producers/platform_layer.py writes.
 
-    Regular files under usr/lib/, usr/share/alsa/ucm2/ (the sound cards' UCM
-    profiles), usr/share/wireplumber/ and usr/share/licenses/ only, and none the
-    root image already has: the root image carries no kernel, and a
-    collision means the image and the layer disagree about who owns a file.
+    Files under usr/lib/, usr/share/alsa/ucm2/ (the sound cards' UCM profiles),
+    usr/share/wireplumber/ and usr/share/licenses/, orchard's own commands
+    (usr/bin/orchard-NAME) and the ALSA card configurations
+    (usr/share/alsa/cards/DRIVER.conf).
+    """
+    if name.startswith(('usr/lib/', 'usr/share/alsa/ucm2/', 'usr/share/wireplumber/', 'usr/share/licenses/')):
+        return True
+    command = name.removeprefix('usr/bin/orchard-')
+    if command != name:
+        return command != '' and '/' not in command
+    card = name.removeprefix('usr/share/alsa/cards/')
+    return card != name and '/' not in card and card.endswith('.conf') and card != '.conf'
+
+
+def install_layer(path, root, *, size, sha256, expanded_limit):
+    """Orchard's platform layer (kernel, DTBs, modules, defaults) into the new root.
+
+    Regular files at platform_layer_path() only, and none the root image
+    already has: the root image carries no kernel, and a collision means the
+    image and the layer disagree about who owns a file.
     """
     with open(path, 'rb') as stream:
         data = stream.read(size + 1)
@@ -601,12 +640,8 @@ def install_layer(path, root, *, size, sha256, expanded_limit):
         with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz') as archive:
             for member in archive:
                 name = safe_name(member.name)
-                if not (member.isfile() and name.startswith(('usr/lib/', 'usr/share/alsa/ucm2/',
-                                                             'usr/share/wireplumber/',
-                                                             'usr/share/licenses/'))):
-                    raise InstallError('unsafe-archive', 'Platform layer may contain only files under '
-                                       '/usr/lib, /usr/share/alsa/ucm2, /usr/share/wireplumber '
-                                       'and /usr/share/licenses')
+                if not (member.isfile() and platform_layer_path(name)):
+                    raise InstallError('unsafe-archive', f'Platform layer cannot install {name}')
                 expanded += member.size
                 if expanded > expanded_limit:
                     raise InstallError('stream-too-long', 'Platform layer exceeds its expanded size')
@@ -631,20 +666,55 @@ def install_layer(path, root, *, size, sha256, expanded_limit):
 
 
 def root_base(root):
-    """The root's package manager: pacman, apk or None (kernel_packages.DETECT asks the same)."""
+    """The root's package manager: pacman, apk, dpkg, rpm or None (the host's kernel_package::resolve takes the same).
+
+    rpm last: other systems can carry an rpm binary (Debian's rpm package) without being rpm roots.
+    """
     if (root / 'usr/bin/pacman').is_file():
         return 'pacman'
     if any((root / path).is_file() for path in ('sbin/apk', 'usr/sbin/apk', 'usr/bin/apk')):
         return 'apk'
+    if (root / 'usr/bin/dpkg').is_file():
+        return 'dpkg'
+    if (root / 'usr/bin/rpm').is_file():
+        return 'rpm'
     return None
+
+
+def offline_pacman_conf(path):
+    """The root's [options] with no sync repositories and signature checks off.
+
+    install_kernel already verified the package's size and SHA-256 against the
+    host-verified plan; a freshly written root has no initialized pacman keyring
+    until its first boot, so a signed sync repository in /etc/pacman.conf would
+    refuse pacman -U before the system ever starts.
+    """
+    lines = ['[options]']
+    if path.is_file():
+        in_options = False
+        for line in path.read_text(errors='replace').splitlines():
+            stripped = line.strip()
+            if stripped.startswith('[') and stripped.endswith(']'):
+                in_options = stripped == '[options]'
+                continue
+            if not in_options or not stripped or stripped.startswith('#'):
+                continue
+            key = stripped.split('=', 1)[0].strip()
+            if key in ('SigLevel', 'LocalFileSigLevel', 'RemoteFileSigLevel'):
+                continue
+            lines.append(stripped)
+    else:
+        lines.append('Architecture = auto')
+    lines.extend(('SigLevel = Never', 'LocalFileSigLevel = Never', ''))
+    return '\n'.join(lines)
 
 
 def install_kernel(path, root, *, size, sha256, expanded_limit, package=None):
     """orchard's kernel into the new root: the root's own kernel package, the way pacstrap installs `linux`.
 
     PACKAGE ({'path', 'base', 'bytes', 'sha256'}) is linux-orchard-PLATFORM from the Orchard
-    package repository, which the host downloaded and uploaded (kernel_packages.py); the
-    root's pacman or apk installs it, so the system owns its kernel through its package
+    package repository, which the host downloaded and uploaded (kernel_package.rs in tools); the
+    root's pacman, apk, dpkg or rpm installs it, so the system owns its kernel through its package
     manager. Without one (a root with neither, or no published package for the platform yet)
     the platform layer's files go in as they are (install_layer). Returns what the step reports.
     """
@@ -666,15 +736,29 @@ def install_kernel(path, root, *, size, sha256, expanded_limit, package=None):
             while chunk := source.read(1 << 20):
                 output.write(chunk)
         chroot = [] if root == Path('/') else ['chroot', str(root)]
+        config = None
         try:
             if base == 'pacman':
-                run(*chroot, 'pacman', '-U', '--noconfirm', '/var/tmp/' + name, timeout=900)
+                # No network and no first-boot keyring yet; the host and hash check above verified the file.
+                config = root / 'var/tmp/orchard-pacman.conf'
+                config.write_text(offline_pacman_conf(root / 'etc/pacman.conf'))
+                run(*chroot, 'pacman', '-U', '--noconfirm', '--config', '/var/tmp/' + config.name,
+                    '/var/tmp/' + name, timeout=900)
+            elif base == 'dpkg':
+                # No network: dpkg installs the file alone; the host checked it like apk's.
+                run(*chroot, 'dpkg', '-i', '/var/tmp/' + name, timeout=900)
+            elif base == 'rpm':
+                # No network and no dnf: the kernel package needs nothing the root lacks, and the
+                # host checked it against the repository's built.json like apk's and dpkg's.
+                run(*chroot, 'rpm', '-i', '--nodeps', '/var/tmp/' + name, timeout=900)
             else:
                 # The host checked it against the signed repository's index.
                 run(*chroot, 'apk', 'add', '--allow-untrusted', '--no-network', '--no-cache', '/var/tmp/' + name,
                     timeout=900)
         finally:
             inside.unlink(missing_ok=True)
+            if config is not None:
+                config.unlink(missing_ok=True)
         Path(package['path']).unlink()
         return {'package': name, 'base': base}
     return {'files': install_layer(path, root, size=size, sha256=sha256, expanded_limit=expanded_limit)}
@@ -824,6 +908,110 @@ def kernel_version(root):
     return versions[0]
 
 
+def kernel_package(root, version):
+    """{'name', 'version'} of the package in ROOT's package database that owns the kernel VERSION, or None.
+
+    Read from the database the package manager wrote (pacman's /var/lib/pacman/local, apk's
+    /lib/apk/db/installed, dpkg's /var/lib/dpkg/info/*.list and /var/lib/dpkg/status; rpm's
+    database, a binary one, asked through the root's own rpm), so it names what was installed,
+    not what was planned. None when no package owns it (the platform
+    layer's files went in as they are).
+    """
+    want = f'usr/lib/modules/{version}/vmlinuz'
+    local = root / 'var/lib/pacman/local'
+    if local.is_dir():
+        for entry in sorted(local.iterdir()):
+            try:
+                files = (entry / 'files').read_text(errors='replace').splitlines()
+                desc = (entry / 'desc').read_text(errors='replace').split('\n\n')
+            except OSError:
+                continue
+            if want not in files:
+                continue
+            fields = {}
+            for block in desc:
+                lines = block.strip().splitlines()
+                if len(lines) >= 2 and lines[0] in ('%NAME%', '%VERSION%'):
+                    fields[lines[0].strip('%').lower()] = lines[1]
+            if 'name' in fields and 'version' in fields:
+                return fields
+    installed = root / 'lib/apk/db/installed'
+    if installed.is_file():
+        directory, name = want.rsplit('/', 1)
+        for record in installed.read_text(errors='replace').split('\n\n'):
+            fields, folder, owns = {}, None, False
+            for line in record.splitlines():
+                key, _, value = line.partition(':')
+                if key in ('P', 'V'):
+                    fields['name' if key == 'P' else 'version'] = value
+                elif key == 'F':
+                    folder = value
+                elif key == 'R' and folder == directory and value == name:
+                    owns = True
+            if owns and 'name' in fields and 'version' in fields:
+                return fields
+    info = root / 'var/lib/dpkg/info'
+    status = root / 'var/lib/dpkg/status'
+    if info.is_dir() and status.is_file():
+        owners = set()
+        for listing in sorted(info.glob('*.list')):
+            try:
+                files = listing.read_text(errors='replace').splitlines()
+            except OSError:
+                continue
+            if '/' + want in files:
+                # NAME.list, or NAME:ARCH.list for a Multi-Arch: same package.
+                owners.add(listing.name[:-len('.list')].split(':', 1)[0])
+        for record in status.read_text(errors='replace').split('\n\n'):
+            fields = {}
+            for line in record.splitlines():
+                key, _, value = line.partition(':')
+                if key in ('Package', 'Version', 'Status'):
+                    fields[key] = value.strip()
+            if (fields.get('Package') in owners and fields.get('Status') == 'install ok installed'
+                    and 'Version' in fields):
+                return {'name': fields['Package'], 'version': fields['Version']}
+    if root_base(root) == 'rpm':
+        return rpm_owner(root, '/' + want)
+    return None
+
+
+def rpm_owner(root, path):
+    """{'name', 'version'} (VERSION-RELEASE) of the rpm package in ROOT that owns PATH, or None.
+
+    The installer has no rpm of its own, so the root's rpm reads its database, offline.
+    """
+    chroot = [] if root == Path('/') else ['chroot', str(root)]
+    try:
+        out = run(*chroot, 'rpm', '-q', '--qf', '%{NAME} %{VERSION}-%{RELEASE}\\n', '-f', path, timeout=120)
+    except InstallError:
+        # rpm says "not owned by any package" with a failing status.
+        return None
+    name, _, version = out.decode(errors='replace').split('\n')[0].strip().partition(' ')
+    if not name or not version or ' ' in version:
+        return None
+    return {'name': name, 'version': version}
+
+
+def record_kernel_package(root, version):
+    """Add the installed kernel package to the release record (/etc/orchard/release.json), next to its release.
+
+    The record is the distribution's (docs/distribution-contract.md); a root without one is left as
+    it is. Returns what was recorded.
+    """
+    path = root / RELEASE_RECORD
+    try:
+        record = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(record, dict):
+        return None
+    package = kernel_package(root, version)
+    record['kernel_package'] = package
+    write_text(path, json.dumps(record, sort_keys=True) + '\n')
+    return package
+
+
 def set_timezone(root, zone):
     """Link ROOT's /etc/localtime to ZONE ("Area/City") when ROOT has it; otherwise the system stays on UTC.
 
@@ -917,7 +1105,8 @@ def finish(plan, target, present, secrets):
                                expanded_limit=layer['expanded_bytes'], package=plan.get('kernel_package'))
     Path(layer['path']).unlink()
     emit('step', step='platform-layer', state='done', **installed)
-    kernel_version(target)
+    # Which kernel package this system got, next to its release (orchard#404).
+    record_kernel_package(target, kernel_version(target))
     sync_entries(target, boot_mount)
     name = check_entry(boot_mount, plan['root']['partuuid'], entry['devicetree'])
     emit('step', step='boot-entry', state='done', entry=name)
@@ -984,7 +1173,8 @@ def install(plan, stream):
             run('mount', '-t', fs, name, str(point))
             mounts.append(point)
         replaced = (plan.get('remove') or {}).get('partuuid')
-        present = {p['partuuid'] for p in partitions if p['partuuid'] != replaced}
+        erased = {e['partuuid'] for e in plan.get('erase') or []}
+        present = {p['partuuid'] for p in partitions if p['partuuid'] != replaced and p['partuuid'] not in erased}
         finish(plan, TARGET, present, secrets)
         secrets = None
     finally:

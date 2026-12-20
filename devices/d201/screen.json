@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "device": "iPhone10,4",
+  "source": {
+    "ipsw": "20H392",
+    "device_tree": "Firmware/all_flash/DeviceTree.d201ap.im4p",
+    "scale": "omarchy-a panel table (omarchy-panel-scale at omarchy-a@5b736898085f), tested on devices",
+    "screen": "Xcode simulator profile iPhone 8"
+  },
+  "scale": 2,
+  "width": 750,
+  "height": 1334
+}

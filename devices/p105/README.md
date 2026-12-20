@@ -10,11 +10,13 @@ the test setup and device results.
 
 ## Firmware
 
-`firmware.json` pins the iOS 8.4.1 (12H321) IPSW and makes four outputs.
+`firmware.json` pins the iOS 8.4.1 (12H321) IPSW and makes five outputs.
 All of them read encrypted images, with keys the launcher caches from the
-device ([key file](../../docs/firmware-recipes.md#legacy-image-keys)). All
-four were made and checked on 2026-11-07
-([P105 firmware](../../docs/bring-up/p105-firmware.md)).
+device ([key file](../../docs/firmware-recipes.md#legacy-image-keys)). The
+first four were made and checked on 2026-11-07
+([P105 firmware](../../docs/bring-up/p105-firmware.md)); the GL driver's event
+program on 2026-12-15: the only copy of the K93a's 168 bytes in this IPSW's
+`dyld_shared_cache_armv7` is at offset 4647896.
 
 | Destination | Made by | SHA-256 |
 |---|---|---|
@@ -22,6 +24,7 @@ four were made and checked on 2026-11-07
 | `lib/firmware/brcm/brcmfmac4334.bin` | `trx-add-nvram@1` (after Cascadia's scripts/trx-add-nvram.py) from `borg.trx`, `borg-t-st.txt`, placeholder address `02:00:00:00:00:00` | `f1fb3a66341adbd4ce7f6e2065c9767575db6457deb79f5a85c398278a3d1d93` |
 | `lib/firmware/brcm/BCM4334B0.hcd` | `bluetool-hcd@1` from `usr/sbin/BlueTool` | `b6791a67141f1a16447e916237180a049b89dfaab9c38451b33864dbb6a50dda` |
 | `lib/firmware/apple/sgx543.fw` | `sgx543-from-kernelcache@1` (Cascadia's container format) from the IPSW member `kernelcache.release.p105` | `5f929f351459b169ed91a68dce086dbc682b639c4a31846ef5b12837562e9a77` |
+| `lib/firmware/apple/sgx543-p105/gl-event.pds` | copy of bytes `[4647896, 168]` of `System/Library/Caches/com.apple.dyld/dyld_shared_cache_armv7`, Mesa's `sgx` event program for the 3D pass | `a1b855d41993968b40005e886f7ac11c8c3abb42aa0987e005eec4e6cb2a2285` |
 
 Cascadia's hashes were prepared with its own workflow (https://github.com/rzxvx/Project-Cascadia.git at
 `c20b85ebb951`, `scripts/build-firmware.sh`; the root filesystem is
@@ -43,16 +46,16 @@ treats them differently:
 | Model | Reads | Writes |
 |---|---|---|
 | 64 GB | working | working (SFTL, with reclamation) |
-| 16 GB | working (the merged reader refuses it on many boots after iOS writes; fix pending, see Open work) | **no**: the driver reports `read-only` at boot |
+| 16 GB, SanDisk package (1056 blocks a die) | working | working (SFTL, with reclamation) |
+| 16 GB, Hynix package (1064 blocks a die) | working | **no**: the driver reports `read-only` at boot |
 | 32 GB | not seen | not seen |
 
-`storage_write` in `device.toml` is `untested` for that reason: it was only ever
-qualified on the 64 GB model. A 16 GB iPad mini 1 boots Linux from RAM and ran
-Omarchy A from its flash on 2026-11-30 (see
-[the 16 GB bring-up](../../docs/bring-up/p105-16gb.md)), but cannot install
-until the 16 GB package's SFTL layout has a writer. The install flow also still
-lacks the iOS resize step and a boot partition (see Open work), so no iPad
-mini 1 installs end to end yet.
+The shared SFTL writer (OrchardLinux/linux#333) writes only Linux's LwVM
+partitions and the two LwVM header pages; iOS's partitions stay read-only.
+Omarchy A installs to the flash and boots from it on the 64 GB model and on
+16 GB units with the SanDisk package, the P107 included. On a 16 GB Hynix
+unit the kernel reports the disk `read-only` at boot: its layout is not
+written.
 
 ## ARMv7 boot cleanup
 
@@ -80,14 +83,16 @@ disabled. See [the alignment check](../../docs/bring-up/p105-alignment.md).
 - Storage: the NAND driver (OrchardLinux/orchard#86, #87), the iOS disk
   translation layer and its append writes (#89, #91) are in
   OrchardLinux/linux `armv7` (`drivers/mtd`); the disk is `applesftlN`: read and write on
-  the 64 GB model, read-only on the 16 GB model. The 16 GB reader used to
+  the 64 GB model and the 16 GB SanDisk package (OrchardLinux/linux#333),
+  read-only on the 16 GB Hynix package. The 16 GB reader used to
   refuse the disk (-EBADMSG, -74) on many boots after iOS had written to it
   (the loop of 2026-12-01: 9 of 13 boots refused); it now accepts iOS 9's
   flag-1 records (OrchardLinux/linux#87: 6 of 6 cold boots read the flash). A
   Linux partition iOS scattered over the flash gets its PARTUUID on the
   read-only disk `applesftl0lwvm` (OrchardLinux/linux#89, not booted yet), so
-  the `dm-mod.create` table is no longer needed. Reclamation (#93) is unfinished: until it lands, writes stop once
-  the blank flash blocks are used up.
+  the `dm-mod.create` table is no longer needed; with the writer it is
+  writable through the same fence. Reclamation runs on hardware with the
+  layout's own checkpoints (OrchardLinux/linux#333).
 - Installing: `orchard install` writes a root into an existing Linux LwVM
   partition (the shared initrd finds it by its LwVM GUID); creating that
   partition belongs to the iOS resize step, which does not exist yet. There

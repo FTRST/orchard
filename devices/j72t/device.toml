@@ -30,6 +30,7 @@ recipe = "firmware.json" # Relative to this device.toml; public recipe, not firm
 status = "supported"
 
 # States: working, untested, missing, none (features.toml).
+# Power off: untested; the D2365 PMIC cuts the power as iPadOS does (linux#402, shared s800x-ipad5.dtsi), with the sequence and driver the iPad 6 uses; on external power the iPad restarts into iBoot's charging mode instead.
 [features]
 display = "untested"
 screen_off = "untested"
@@ -45,6 +46,7 @@ storage_read = "untested"
 storage_write = "untested"
 wifi = "untested"
 bluetooth_input = "untested"
+smart_connector = "none"
 bluetooth_audio = "untested"
 cellular = "missing"
 battery = "untested"
@@ -57,5 +59,6 @@ usb_network = "untested"
 usb_host = "untested" # The iPad 5 device tree J71t was tested with.
 audio_output = "untested"
 audio_input = "untested"
+vibration = "none"
 camera = "missing"
 video_decode_hevc = "untested"
