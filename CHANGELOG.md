@@ -11,6 +11,18 @@ is missing or empty.
 
 ## Unreleased
 
+- Cellular on the iPhone SE (`n69u`, `n69`): its Qualcomm modem (Mav10) on
+  the internal HSIC link powers up and binds as a QMI modem, and with the
+  cellular-mav10 package it registers on LTE and carries mobile data
+  (Yojx21, n69u; the TSMC `n69` reaches QMI, data untested). Its firmware is
+  made for each phone (baseband ticket, the matching modem images, EFS and
+  calibration from iOS), so recipes can now list a phone's own files
+  (`unit`, docs/firmware-recipes.md): an install copies them from iOS
+  before it changes the disk, also when it erases iOS for the whole disk,
+  and the system takes them from there; without them the loader reads them
+  from iOS at each start, as long as iOS is installed. The install system
+  reads iOS's APFS partitions for that (`Read`, docs/install-protocol.md).
+
 - First Orchard boot on the iPad 4 (GSM) (`p102`, A6X) in RAM (ibss route):
   display, the LIS331DLH accelerometer, the AK8975 compass and the USB serial
   and network consoles work; the internal storage (64 GB) reads, read-only,
