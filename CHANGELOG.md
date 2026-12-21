@@ -11,6 +11,11 @@ is missing or empty.
 
 ## Unreleased
 
+- The iPhone 6 Plus (`n56`) gets M8 motion coprocessor firmware: its
+  accelerometer and gyroscope work, with screen auto-rotation and
+  suspend/resume verified on installed Omarchy A (needs OrchardLinux/linux#526).
+  The iPhone 6 (`n61`) gets its M8 firmware too, untested on hardware.
+
 - A8 devices (iPhone 6, iPhone 6 Plus, iPod touch 6, iPad mini 4 and
   Apple TV HD) now extract the firmware for the VXD393 H.264 decoder
   (`apple/vxd-fsa.bin`) from the same iOS 12 kernelcache they already use
