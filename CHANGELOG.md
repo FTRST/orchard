@@ -11,6 +11,9 @@ is missing or empty.
 
 ## Unreleased
 
+- USB networking and SSH come back after unplugging and replugging the
+  cable, without a reboot: the system binds the USB gadget again to the
+  controller the kernel brings back on the next plug.
 - iPad 6 and 7 (J71b, J72b, J171, J172): an ALSA profile for the headphone
   jack's microphone. PipeWire gets a headset microphone source on the jack,
   with the codec's +20 dB boost and +12 dB volume, because its default gain
