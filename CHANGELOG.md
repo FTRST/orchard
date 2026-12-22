@@ -47,6 +47,27 @@ is missing or empty.
   H.264-only). Update the Orchard tools before using this catalog on A8.
   Version 0.4.20 cannot prepare the board's peripheral firmware with the
   new recipe.
+- Boot splash on boards whose boot loader has no screen (Fire TV Stick):
+  orchard's initrd paints the system's splash as soon as the kernel brings
+  the screen up, instead of a black screen until the desktop starts. Every
+  boot entry's initrd now carries the splash (`splash.initrd`); boards whose
+  loader paints it (m1n1) are unchanged.
+
+- Fire TV Stick (2nd generation, `tank`): Orchard's first board that isn't
+  Apple's (MediaTek MT8127). Orchard builds its kernel (`mediatek-armv7`),
+  and `orchard run --device tank` starts Linux on it from RAM over USB, with
+  the console on HDMI at 1080p: the boot ROM's download mode starts Amazon's
+  own preloader, read from Amazon's update, which starts the kernel
+  (`mediatek-brom` route, `mediatek-preloader` method, docs/bring-up/tank.md).
+  Board data can now name its maker (`[device] maker`); Apple's product
+  types, A-numbers and IPSW firmware recipe are asked of Apple's boards only.
+  Its Bluetooth patch (Broadcom BCM43569A2) comes from Amazon's update the
+  same way and is installed with the system, or added to a RAM boot with
+  `--firmware` (`[firmware]` in `devices/tank/mediatek.toml`). Omarchy A
+  runs on it as a desktop on the GPU (Mali-450), on all four cores, with
+  Bluetooth keyboards and mice and Wi-Fi (linux-firmware's
+  brcmfmac43569.bin); `orchard install --disk` and `orchard launch --disk`
+  run it from a disk file on the computer.
 
 - Cellular on the iPhone SE (`n69u`, `n69`): its Qualcomm modem (Mav10) on
   the internal HSIC link powers up and binds as a QMI modem, and with the

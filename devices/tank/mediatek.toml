@@ -1,0 +1,70 @@
+# How the mediatek-brom route (routes.toml) starts the tank: Amazon's own
+# preloader from RAM, changed so it reads nothing from the eMMC and takes
+# Linux over USB. Orchard ships no part of it: it is read from Amazon's update
+# for Fire OS 5.2.9.5 with ranges (110,592 bytes of a 503 MB file).
+schema = 1
+
+[preloader]
+url = "https://d1s31zyz7dcc2d.cloudfront.prod.ota-cloudfront.net/2024/3/14/c5752488-58a3-4fe0-9ebf-9e4c3cc7d8a8/update-kindle-full_tank-288.6.8.8_user_688805020.bin"
+size = 503060744
+member = "images/preloader_prod.img"
+sha256 = "42d450fe2587ef36fa939211af3ca49d7940928f2879eb0567132974f6840423"
+# The image after its 0x800-byte file header, as the boot ROM loads it (its
+# GFH header says load 0x200d00, length 0x1a65c with the signature); the code
+# starts behind the 0x300-byte GFH.
+offset = 0x800
+length = 0x1a65c
+load = 0x200d00
+entry = 0x201000
+
+[[patch]]
+address = 0x20746a
+old = "04f035f9"
+new = "00bf00bf"
+why = "no MBR read from the eMMC (bl 0x20b6d8)"
+
+[[patch]]
+address = 0x2024aa
+old = "0bf05bfa"
+new = "002000bf"
+why = "the DA key setup succeeds (bl 0x20d964 -> movs r0, #0)"
+
+[[patch]]
+address = 0x202504
+old = "0bf00cfa"
+new = "002000bf"
+why = "any code sent over USB passes the DA check (bl 0x20d920 -> movs r0, #0)"
+
+[[patch]]
+address = 0x2024c2
+old = "09d9"
+new = "09e0"
+why = "no 512 KiB limit on the code sent (bls -> b)"
+
+[[patch]]
+address = 0x206d40
+old = "6db1"
+new = "0de0"
+why = "wait for the download tool for as long as it takes (cbz r5 -> b)"
+
+# Wi-Fi and Bluetooth firmware (Broadcom BCM43569A2), from the same update:
+# files of Fire OS's system image, read where they lie in system.new.dat
+# as it inflates (its system.transfer.list puts them at those offsets). A
+# first install or `orchard run --firmware` inflates the member up to them
+# (about 330 MB of its 494); the cache keeps the files, not the member.
+[firmware]
+url = "https://d1s31zyz7dcc2d.cloudfront.prod.ota-cloudfront.net/2024/3/14/c5752488-58a3-4fe0-9ebf-9e4c3cc7d8a8/update-kindle-full_tank-288.6.8.8_user_688805020.bin"
+size = 503060744
+member = "system.new.dat"
+
+# Wi-Fi (brcmfmac, USB 0a5c:bd27) takes linux-firmware's brcmfmac43569.bin:
+# Fire OS's bcm43569a2-firmware.bin is a bcmdhd image that expects its NVRAM
+# with it, and with brcmfmac it never comes back on USB after the download.
+
+# btbcm asks for brcm/BCM.<first compatible>.hcd whatever the chip's name.
+[[firmware.file]]
+destination = "lib/firmware/brcm/BCM.amzn,amazon-tank.hcd"
+from = "/system/vendor/firmware/BCM43569A2_001.003.004.1001.0000_Generic_UART_40MHz_fcbga_BU_AmazonTank.hcd"
+offset = 0x22866000
+bytes = 52127
+sha256 = "837c6be0864c9844a93c7b7f5bc0b4f422e255cfc23ecfd4ef083e3e7bde421c"

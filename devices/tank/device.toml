@@ -1,0 +1,62 @@
+# Amazon Fire TV Stick, 2nd generation (tank): MediaTek MT8127, 1 GiB RAM.
+# Started by the mediatek-brom route (routes.toml, mediatek.toml beside this
+# file): the boot ROM's download mode starts Amazon's own preloader from RAM,
+# which starts Linux. Not an Apple device: [match.dfu] holds the chip's
+# MediaTek hardware code; it has no Apple board number.
+schema = 1
+kind = "hardware.device"
+
+[device]
+profile = "tank"
+maker = "amazon"
+name = "Fire TV Stick (2nd generation)"
+apple_products = []
+model_numbers = ["LY73PR"]  # on the stick's label
+dt_compatible = ["amzn,amazon-tank"]
+
+[match.dfu]
+chip = 0x8127
+board = 0x00
+
+[boot]
+methods = ["mediatek-preloader"]
+entries = ["testpoint"]
+
+[kernel]
+platform = "mediatek-armv7"  # arch/arm/configs/orchard_mediatekarmv7_defconfig in OrchardLinux/linux
+dtb = "mt8127-amazon-tank"   # arch/arm/boot/dts/mediatek/<dtb>.dtb
+
+[support]
+status = "supported"
+
+[features]
+display = "working" # HDMI 1080p console through mediatek-drm (RDMA1 to DPI), from boot (RAM boot, 2026-12-21)
+screen_off = "untested"
+backlight = "none" # HDMI only, no panel
+gpu_desktop = "working" # Mali-450 MP4 through lima with Mesa's kmsro (mediatek display): Omarchy A's desktop on the GPU (installed, 2026-12-22); needs Mesa with lima (packages) and mesa#218 against black areas after an idle re-import
+touch = "none"
+buttons = "none"
+accelerometer = "none"
+gyroscope = "none"
+light_sensor = "none"
+touch_id = "none"
+storage_read = "untested" # eMMC through mtk-sd; the bring-up unit's eMMC is damaged (clock pad torn)
+storage_write = "untested"
+wifi = "working" # BCM43569A2 on the second MUSB port (brcmfmac) with linux-firmware's brcmfmac43569.bin: networks found (installed, 2026-12-22)
+bluetooth_input = "working" # BCM43569A2 on the UART at 0x11003000 (hci_bcm), its patch from Amazon's update: Magic Keyboard and Magic Mouse paired and in use (installed, 2026-12-22)
+smart_connector = "none"
+bluetooth_audio = "untested" # the same controller as bluetooth_input
+cellular = "none"
+battery = "none"
+charging = "none"
+charging_control = "none"
+suspend = "missing" # nothing wakes the stick from s2idle (it dropped off USB after 13 minutes idle); the kernel is built without suspend
+resume = "missing" # as suspend
+usb_serial = "working" # CDC ACM gadget as the Mac's /dev/cu.usbmodem port (RAM boot, 2026-12-21)
+usb_network = "working" # NCM gadget with SSH, in RAM and installed (2026-12-21)
+usb_host = "untested" # the micro-USB port is also the power input and runs as a peripheral (dr_mode); a host needs VBUS from outside, such as a powered OTG cable
+audio_output = "missing" # HDMI audio: no driver set up
+audio_input = "none"
+vibration = "none"
+camera = "none"
+video_decode_hevc = "missing"
